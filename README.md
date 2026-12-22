@@ -1,5 +1,9 @@
 # FloatLyrics Windows 0.4.1
 
+在 Windows 桌面顯示 YouTube Music 的同步歌詞。可以置頂、調整透明度和視窗大小，或雙擊歌詞切換成純歌詞模式。
+
+[下載 Windows x64 版（ZIP）](https://github.com/gord992001/FloatLyrics-Windows/releases/download/v0.4.1/FloatLyrics-Windows-x64.zip) · [版本說明與 SHA-256 校驗檔](https://github.com/gord992001/FloatLyrics-Windows/releases/tag/v0.4.1) · [SaHua Lab](https://gord992001.github.io/sahua-lab/#floatlyrics-windows)
+
 適用於 Windows 10 1809 以上與 Windows 11 x64。解壓縮後直接執行 FloatLyrics.exe。這是未簽章測試版，請先確認下載來源。
 
 ## 在獨立視窗登入 YouTube Music
