@@ -363,7 +363,7 @@ impl Renderer {
         let main = (available - (s.lines - 1) as f32 * secondary).min(size * 3.9 + 12.);
         let padding =
             ((available - main - (s.lines - 1) as f32 * secondary) / s.lines as f32).max(0.);
-        let mut y = if s.clean { 8. } else { 41. } + padding / 2.;
+        let mut y = lyric_insets(s).0 as f32 + padding / 2.;
         if s.lines == 3 {
             text(
                 &f.rows[0],

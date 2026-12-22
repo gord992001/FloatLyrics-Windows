@@ -8,11 +8,36 @@ pub const LEFT: u8 = 1;
 pub const RIGHT: u8 = 2;
 pub const TOP: u8 = 4;
 pub const BOTTOM: u8 = 8;
-pub fn chrome(s: &Settings) -> i32 {
+pub fn lyric_insets(s: &Settings) -> (i32, i32) {
     if s.clean {
-        16
+        (8, 8)
     } else {
-        112
+        (41, 71)
+    }
+}
+pub fn chrome(s: &Settings) -> i32 {
+    let (top, bottom) = lyric_insets(s);
+    top + bottom
+}
+pub fn in_lyrics(s: &Settings, x: i32, y: i32) -> bool {
+    let (w, h) = dimensions(s);
+    let (top, bottom) = lyric_insets(s);
+    edge(x, y, w, h) == 0 && (top..h - bottom).contains(&y)
+}
+#[derive(Clone, Copy)]
+pub struct LyricPress {
+    pub anchor: (i32, i32),
+    pub origin: (i32, i32),
+    pub threshold: (i32, i32),
+    pub moved: bool,
+}
+impl LyricPress {
+    pub fn position(&mut self, point: (i32, i32)) -> Option<(i32, i32)> {
+        let dx = point.0 - self.anchor.0;
+        let dy = point.1 - self.anchor.1;
+        self.moved |= dx.abs() >= self.threshold.0 || dy.abs() >= self.threshold.1;
+        self.moved
+            .then_some((self.origin.0 + dx, self.origin.1 + dy))
     }
 }
 pub fn min_height(s: &Settings) -> i32 {
@@ -107,6 +132,41 @@ impl Resize {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn lyrics_exclude_controls_and_edges() {
+        for clean in [false, true] {
+            let s = Settings {
+                clean,
+                ..Settings::default()
+            };
+            let (w, h) = dimensions(&s);
+            assert!(in_lyrics(&s, w / 2, h / 2));
+            assert!(!in_lyrics(&s, 2, h / 2));
+            assert!(!in_lyrics(&s, w - 10, 10));
+            assert!(!in_lyrics(&s, w / 2, h - 3));
+            assert_eq!(in_lyrics(&s, 60, 22), clean);
+            assert_eq!(in_lyrics(&s, w / 2, h - 24), clean);
+            if !clean {
+                for y in h - 71..h {
+                    assert!(!in_lyrics(&s, w / 2, y));
+                }
+                assert!(in_lyrics(&s, w / 2, h - 72));
+            }
+        }
+    }
+    #[test]
+    fn drag_is_not_a_click_even_after_returning() {
+        let mut press = LyricPress {
+            anchor: (-300, 60),
+            origin: (-500, 10),
+            threshold: (6, 4),
+            moved: false,
+        };
+        assert_eq!(press.position((-295, 57)), None);
+        assert_eq!(press.position((-300, 64)), Some((-500, 14)));
+        assert_eq!(press.position((-300, 60)), Some((-500, 10)));
+        assert!(press.moved);
+    }
     #[test]
     fn edges() {
         for (x, y, bits) in [

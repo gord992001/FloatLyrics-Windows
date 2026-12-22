@@ -175,7 +175,7 @@ unsafe fn menu(h: HWND, s: &Settings, pass: bool) -> usize {
     item(m, OPEN_START, "啟動時開啟播放器", s.open_start);
     AppendMenuW(m, MF_SEPARATOR, 0, null());
     item(m, PIN, "永遠置頂", s.pin);
-    item(m, CLEAN, "只顯示歌詞", s.clean);
+    item(m, CLEAN, "只顯示歌詞（雙擊歌詞區）", s.clean);
     item(m, PASS, "滑鼠穿透\tCtrl+Alt+L", pass);
     let alpha = sub(m, &format!("背景不透明度　{}%", s.opacity));
     for i in 0..=20 {
@@ -388,6 +388,7 @@ unsafe fn place(h: HWND, s: &Settings, pass: bool, move_it: bool) {
 thread_local! {static CAN_SEEK:std::cell::Cell<bool>=const{std::cell::Cell::new(false)};}
 #[derive(Clone, Copy)]
 enum Drag {
+    Lyrics(LyricPress),
     Size(Resize),
     Seek {
         generation: u64,
@@ -408,7 +409,7 @@ unsafe fn hit(h: HWND, s: &Settings, l: isize) -> usize {
         let x = ((l as i16) as f32 / scale) as i32;
         let y = (((l >> 16) as i16) as f32 / scale) as i32;
         let (width, height) = dimensions(s);
-        if y < 43 {
+        if y < lyric_insets(s).0 {
             if x < 137 {
                 return LAUNCH;
             }
@@ -461,6 +462,7 @@ pub unsafe fn run() {
     }
     let instance = GetModuleHandleW(null());
     let mut wc: WNDCLASSW = zeroed();
+    wc.style = CS_DBLCLKS;
     wc.hInstance = instance;
     wc.lpfnWndProc = Some(proc);
     wc.lpszClassName = w!("FloatLyricsOverlay");
@@ -578,6 +580,7 @@ pub unsafe fn run() {
         }
     });
     let mut drag: Option<Drag> = None;
+    let mut lyric_clicked = false;
     let mut msg: MSG = zeroed();
     while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
         let mut force = false;
@@ -585,7 +588,13 @@ pub unsafe fn run() {
             drag = None;
             force = true;
         }
-        if msg.hwnd == h && msg.message == WM_LBUTTONDOWN && drag.is_none() {
+        // Windows classifies the second press using the user's double-click
+        // settings. Outside the lyrics it must still act as a regular press.
+        if msg.hwnd == h
+            && matches!(msg.message, WM_LBUTTONDOWN | WM_LBUTTONDBLCLK)
+            && drag.is_none()
+        {
+            let double = std::mem::take(&mut lyric_clicked) && msg.message == WM_LBUTTONDBLCLK;
             let dpi = GetDpiForWindow(h).max(96);
             let (x, y) = logical(msg.lParam, dpi);
             let (w, ht) = dimensions(&s);
@@ -599,6 +608,22 @@ pub unsafe fn run() {
                     pos: (r.left, r.top),
                     size: (w, ht),
                     dpi,
+                }));
+            } else if in_lyrics(&s, x, y) {
+                if double {
+                    PostMessageW(h, ACTION, CLEAN, 0);
+                    continue;
+                }
+                let mut r = zeroed();
+                GetWindowRect(h, &mut r);
+                drag = Some(Drag::Lyrics(LyricPress {
+                    anchor: (msg.pt.x, msg.pt.y),
+                    origin: (r.left, r.top),
+                    threshold: (
+                        GetSystemMetricsForDpi(SM_CXDRAG, dpi).max(1),
+                        GetSystemMetricsForDpi(SM_CYDRAG, dpi).max(1),
+                    ),
+                    moved: false,
                 }));
             } else if !s.clean && rail(x, y, w, ht) {
                 let Some(t) = state
@@ -627,6 +652,29 @@ pub unsafe fn run() {
         {
             let done = msg.message == WM_LBUTTONUP;
             match drag.take() {
+                Some(Drag::Lyrics(mut press)) => {
+                    if let Some((left, top)) = press.position((msg.pt.x, msg.pt.y)) {
+                        SetWindowPos(
+                            h,
+                            null_mut(),
+                            left,
+                            top,
+                            0,
+                            0,
+                            SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+                        );
+                    }
+                    if !done {
+                        drag = Some(Drag::Lyrics(press));
+                        continue;
+                    }
+                    if press.moved {
+                        PostMessageW(h, ACTION, SAVE, 0);
+                    } else {
+                        let (x, y) = logical(msg.lParam, GetDpiForWindow(h));
+                        lyric_clicked = in_lyrics(&s, x, y);
+                    }
+                }
                 Some(Drag::Size(r)) => {
                     r.apply(&mut s, (msg.pt.x, msg.pt.y));
                     if let Some((left, top)) = s.pos {
@@ -694,6 +742,7 @@ pub unsafe fn run() {
             }
         } else if msg.message == WM_TIMER && msg.wParam == 1 {
         } else if msg.message == ACTION || msg.message == taskbar {
+            lyric_clicked = false;
             let mut a = if msg.message == taskbar {
                 TRAY_ADD
             } else {
