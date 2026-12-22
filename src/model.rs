@@ -4,6 +4,7 @@ use std::sync::mpsc::Sender;
 #[derive(Serialize, Deserialize, Clone)]
 #[serde(default)]
 pub struct Settings {
+    pub open_start: bool,
     pub width: i32,
     pub size: i32,
     pub lines: i32,
@@ -21,6 +22,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
+            open_start: false,
             width: 600,
             size: 24,
             lines: 3,
@@ -81,7 +83,7 @@ impl State {
                     rows: [
                         "".into(),
                         "等待 YouTube Music 播放".into(),
-                        "右鍵開啟設定，或選擇媒體來源".into(),
+                        "點左上角「播放器」開始聽歌".into(),
                     ],
                     info: "尚未連線".into(),
                     playing: false,

@@ -3,6 +3,7 @@ use crate::{
     media::{self, Cmd},
     model::*,
     net,
+    player::{self, Notice},
     render::*,
 };
 use std::{
@@ -50,6 +51,8 @@ const LATE: usize = 22;
 const ZERO: usize = 23;
 const CLICK: usize = 24;
 const WHEEL: usize = 25;
+const BROWSER: usize = 26;
+const OPEN_START: usize = 27;
 fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain([0]).collect()
 }
@@ -161,6 +164,10 @@ unsafe fn menu(h: HWND, s: &Settings, pass: bool) -> usize {
         },
         false,
     );
+    item(m, LAUNCH, "內建 YouTube Music 播放器", false);
+    item(m, BROWSER, "用預設瀏覽器開啟", false);
+    item(m, OPEN_START, "啟動時開啟內建播放器", s.open_start);
+    AppendMenuW(m, MF_SEPARATOR, 0, null());
     item(m, PIN, "永遠置頂", s.pin);
     item(m, CLEAN, "只顯示歌詞", s.clean);
     item(m, PASS, "滑鼠穿透\tCtrl+Alt+L", pass);
@@ -201,7 +208,7 @@ unsafe fn menu(h: HWND, s: &Settings, pass: bool) -> usize {
         item(src, 170 + i, v, s.source == i as u8)
     }
     item(src, REFRESH, "重新偵測", false);
-    item(m, LAUNCH, "開啟 YouTube Music", false);
+
     let lyrics = sub(m, "歌詞與同步");
     item(lyrics, RETRY, "重新查詢歌詞", false);
     item(lyrics, EARLY, "提前 0.25 秒", false);
@@ -311,6 +318,7 @@ unsafe fn tray(h: HWND, op: u32) -> bool {
     ok
 }
 enum Event {
+    Player(Notice),
     Media(Option<Track>),
     Lyrics(u64, Result<Lines, &'static str>),
 }
@@ -350,6 +358,9 @@ unsafe fn hit(h: HWND, s: &Settings, l: isize) -> usize {
         let y = (((l >> 16) as i16) as f32 / scale) as i32;
         let (width, height) = dimensions(s);
         if y < 43 {
+            if x < 137 {
+                return LAUNCH;
+            }
             match width - x {
                 0..=40 => return HIDE,
                 41..=75 => return MENU,
@@ -473,6 +484,12 @@ pub unsafe fn run() {
             PostMessageW(address as HWND, UPDATE, 0, 0);
         }
     };
+    let player_notify = update.clone();
+    let mut embedded: HWND = null_mut();
+    let mut starting = false;
+    if s.open_start {
+        PostMessageW(h, ACTION, LAUNCH, 0);
+    }
     let music = update.clone();
     let mt = tx.clone();
     let src = s.source;
@@ -489,7 +506,15 @@ pub unsafe fn run() {
         if msg.message == UPDATE {
             for event in events.try_iter() {
                 match event {
-                    Event::Media(t) => state.load(t, &jobs, false),
+                    Event::Media(t) => if embedded.is_null(){state.load(t,&jobs,false)},
+                    Event::Player(notice)=> match notice{
+                       Notice::Ready(handle)=>{starting=false;embedded=handle as HWND;state.load(None,&jobs,false);}
+                       Notice::Music(track)=>state.load(track,&jobs,false),
+                       Notice::External=>{PostMessageW(h,ACTION,BROWSER,0);},
+                       Notice::Overlay=>{PostMessageW(h,ACTION,SHOW,0);},
+                       Notice::Failure=>{if MessageBoxW(h,w!("內建播放器無法啟動，請確認已安裝 Microsoft Edge WebView2 Runtime。要改用預設瀏覽器嗎？"),w!("FloatLyrics"),MB_ICONWARNING|MB_YESNO)==IDYES{PostMessageW(h,ACTION,BROWSER,0);}},
+                       Notice::Closed=>{starting=false;embedded=null_mut();state.load(None,&jobs,false);let _=tx.send(Cmd::Refresh);}
+                    },
                     Event::Lyrics(id, result) => state.accept(id, result),
                 }
             }
@@ -530,6 +555,19 @@ pub unsafe fn run() {
                 }
                 SHOW => {
                     ShowWindow(h, SW_SHOWNOACTIVATE);
+                    SetForegroundWindow(h);
+                }
+                PLAY | PREV | NEXT if !embedded.is_null() => {
+                    PostMessageW(
+                        embedded,
+                        player::CONTROL,
+                        match a {
+                            PLAY => 10,
+                            PREV => 11,
+                            _ => 12,
+                        },
+                        0,
+                    );
                 }
                 PLAY | PREV | NEXT => {
                     let _ = tx.send(if a == PLAY {
@@ -561,7 +599,27 @@ pub unsafe fn run() {
                 }
                 BOLD => s.bold = !s.bold,
                 SHADOW => s.shadow = !s.shadow,
+                OPEN_START => s.open_start = !s.open_start,
                 LAUNCH => {
+                    if !embedded.is_null() {
+                        if IsIconic(embedded) != 0 {
+                            ShowWindow(embedded, SW_RESTORE);
+                        }
+                        SetForegroundWindow(embedded);
+                    } else if !starting {
+                        starting = true;
+                        let notify = player_notify.clone();
+                        player::launch(move |n| notify(Event::Player(n)));
+                    }
+                }
+                BROWSER => {
+                    if !embedded.is_null() {
+                        PostMessageW(embedded, WM_CLOSE, 0, 0);
+                    }
+                    if s.source != 0 {
+                        s.source = 0;
+                        let _ = tx.send(Cmd::Source(0));
+                    }
                     ShellExecuteW(
                         h,
                         w!("open"),
@@ -634,6 +692,9 @@ pub unsafe fn run() {
                 SetTimer(h, 1, ms, None);
             }
         }
+    }
+    if !embedded.is_null() {
+        SendMessageTimeoutW(embedded, WM_CLOSE, 0, 0, SMTO_ABORTIFHUNG, 1000, null_mut());
     }
     tray(h, NIM_DELETE);
     UnregisterHotKey(h, 1);

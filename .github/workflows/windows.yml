@@ -37,6 +37,9 @@ jobs:
           $process = Start-Process -FilePath $app -ArgumentList '--smoke-test' -PassThru
           if (!$process.WaitForExit(30000)) { $process.Kill(); throw 'Window test timed out' }
           if ($process.ExitCode -ne 0) { throw "Window test failed ($($process.ExitCode))" }
+          $player = Start-Process -FilePath $app -ArgumentList '--player-test' -PassThru
+          if (!$player.WaitForExit(45000)) { $player.Kill(); throw 'WebView2 timed out' }
+          if ($player.ExitCode -ne 0) { if (Test-Path webview-error.txt) { Get-Content webview-error.txt }; throw "WebView2 failed ($($player.ExitCode))" }
           New-Item -ItemType Directory -Path dist
           Copy-Item $app dist/FloatLyrics.exe
           Copy-Item README.md dist/

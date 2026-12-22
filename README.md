@@ -1,8 +1,18 @@
-# FloatLyrics Windows 0.1.0
+# FloatLyrics Windows 0.2.0
 
 適用於 Windows 10 1809 以上與 Windows 11 x64。解壓縮後直接執行 FloatLyrics.exe。這是未簽章測試版，請先確認下載來源。
 
-## 第一次使用
+## 內建 YouTube Music
+
+先從系統匣結束舊版，再執行新版。設定與歌詞快取沿用舊版。按左上方「播放器 ↗」或右鍵選「內建 YouTube Music 播放器」，即可在獨立的 WebView2 視窗使用官方音樂網站。可搜尋歌曲、控制播放或點網頁的登入按鈕。從播放器選單可回首頁、上一頁、下一頁、重新整理、顯示歌詞。若希望每次執行都載入播放器，請勾選「啟動時開啟內建播放器」。
+
+- 最小化可保留播放器，按 X 會結束內建播放並回到 Windows 媒體偵測。內建播放器開著時，懸浮歌詞優先跟隨它。想蓋在播放器上方，請啟用「永遠置頂」。
+- 內建模式需要 [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)。網頁會啟用額外程序並增加記憶體占用。只用歌詞時可以保持播放器關閉。
+- [Google 可能限制內嵌登入](https://support.google.com/accounts/answer/7675428?hl=zh-Hant)。如果遇到「這個瀏覽器或應用程式可能不安全」，請按播放器上方「改用預設瀏覽器」。這會關閉內建視窗，在系統瀏覽器開啟音樂首頁並切回 Windows 媒體偵測。請在瀏覽器登入及播放，登入狀態、播放佇列不會跨模式轉移。
+- 內建模式使用獨立 WebView2 設定檔，登入狀態由 WebView2 管理。共用電腦請記得登出。如需重設，結束程式後只刪除 %LOCALAPPDATA%\FloatLyrics\PlayerProfile。清除歌詞快取不會登出。
+- 程式只在 music.youtube.com 的主頁面讀取播放資訊及控制播放，不會讀取 Google 密碼或匯出 Cookie。音樂網站改版後可能影響歌名和上一首、下一首控制，屆時仍可用網頁原本的控制項。
+
+## 使用外部瀏覽器
 
 1. 在 Chrome 或 Edge 開啟 https://music.youtube.com/ 並播放音樂。首次測試請先暫停其他影音分頁。
 2. 開啟 FloatLyrics，確認上方顯示的歌名。預設跟隨 Windows 目前的媒體工作階段。若抓錯播放器，請右鍵選「媒體來源」，選擇 Chrome 或 Edge。瀏覽器沒有提供網站網址時，無法區分同一瀏覽器的音樂與一般影片。
@@ -25,7 +35,7 @@
 
 ## 資料與移除
 
-程式從 Windows GSMTC 讀取媒體資訊，不讀取 Google 密碼或 Cookie。未命中快取時，會把目前媒體的標題、演出者透過 HTTPS 傳給 [LRCLIB](https://lrclib.net/docs) 搜尋。這可能包含非音樂的影片標題。專輯與長度只在本機比對。設定和歌詞存在 %LOCALAPPDATA%\FloatLyrics，清快取不會刪除設定。
+外部模式從 Windows GSMTC 讀取媒體資訊，不讀取 Google 密碼或 Cookie。未命中快取時，會把目前媒體的標題、演出者透過 HTTPS 傳給 [LRCLIB](https://lrclib.net/docs) 搜尋。這可能包含非音樂的影片標題。專輯與長度只在本機比對。設定和歌詞存在 %LOCALAPPDATA%\FloatLyrics，清快取不會刪除設定。
 
 登入啟動預設關閉。若已開啟，移動或刪除 EXE 前先在選單取消，再結束程式。刪除 EXE 和上面的資料夾即可完整移除。
 
@@ -41,7 +51,7 @@ cargo build --locked --release
 Start-Process .\target\release\floatlyrics.exe -ArgumentList '--smoke-test' -PassThru -Wait | Select-Object ExitCode
 ```
 
-視窗測試的正常結束碼為 0。它會建立透明視窗並切換三種背景不透明度與置頂，不連線播放器。GitHub Actions 在 main 推送和 PR 時建置。推送 v 開頭的版本標籤，或在 main 推送提交訊息恰為 Release vX.Y.Z 的版本提交後，會自動發行通過建置的 ZIP。每次建置另在 Windows 執行器量測無播放器時的閒置占用，結果記在 Actions 摘要。
+另以 --player-test 參數測試內建 WebView2 視窗。測試頁面在本機模擬暫停的播放項目，驗證媒體資料傳到 Rust，未登入 Google。視窗測試的正常結束碼為 0。它會建立透明視窗並切換三種背景不透明度與置頂，不連線播放器。GitHub Actions 在 main 推送和 PR 時建置。推送 v 開頭的版本標籤，或在 main 推送提交訊息恰為 Release vX.Y.Z 的版本提交後，會自動發行通過建置的 ZIP。每次建置另在 Windows 執行器量測無播放器時的閒置占用，結果記在 Actions 摘要。
 
 選用的實際資料測試需將 LRCLIB 搜尋 Coldplay 的 Yellow 所得 JSON 檔案路徑指定給環境變數 LRCLIB_FIXTURE，再執行 `cargo test response_fixture -- --ignored`。資料檔不隨程式散布。
 

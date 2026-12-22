@@ -197,8 +197,20 @@ impl Renderer {
                 );
             }
             text(
+                "播放器  ↗",
+                48.,
+                5.,
+                134.,
+                41.,
+                14.,
+                accent,
+                leading,
+                bold,
+                0,
+            )?;
+            text(
                 &f.title,
-                50.,
+                132.,
                 5.,
                 w - 118.,
                 41.,
