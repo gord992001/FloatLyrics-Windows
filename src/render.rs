@@ -1,3 +1,4 @@
+use crate::layout::*;
 use crate::model::{Frame, Settings};
 use std::ptr::{null, null_mut};
 use windows::{
@@ -25,12 +26,6 @@ fn color(rgb: u32, a: f32) -> D2D1_COLOR_F {
         b: (rgb & 255) as f32 / 255.,
         a,
     }
-}
-pub fn dimensions(s: &Settings) -> (i32, i32) {
-    (
-        s.width,
-        if s.clean { 16 } else { 86 } + s.size * 2 + 12 + (s.lines - 1) * (s.size + 6),
-    )
 }
 struct Surface {
     dc: HDC,
@@ -98,6 +93,25 @@ impl Renderer {
         if s.opacity > 0 {
             brush.SetColor(&color(0xffffff, 0.17));
             target.DrawRoundedRectangle(&panel, &brush, 1., None)
+        }
+        // Alpha zero in a layered window passes mouse input through. Keep the
+        // resize border and controls hittable even over a transparent panel.
+        if s.opacity == 0 {
+            brush.SetColor(&color(0, 1. / 255.));
+            target.DrawRoundedRectangle(
+                &D2D1_ROUNDED_RECT {
+                    rect: rect(3.5, 3.5, w - 3.5, h - 3.5),
+                    radiusX: 13.,
+                    radiusY: 13.,
+                },
+                &brush,
+                7.,
+                None,
+            );
+            if !s.clean {
+                target.FillRectangle(&rect(10., 7., w - 10., 41.), &brush);
+                target.FillRectangle(&rect(10., h - 69., w - 10., h - 7.), &brush);
+            }
         }
         let accent = [0xb3f3d5, 0xfffdfa, 0xffdc9a, 0xbfdcff][s.color as usize];
         let text = |value: &str,
@@ -229,6 +243,75 @@ impl Renderer {
             )?;
             icon("\u{e712}", w - 58., 23., 0xe3eae8, 17.)?;
             icon("\u{e921}", w - 23., 23., 0xe3eae8, 14.)?;
+            let cy = h - RAIL_Y as f32;
+            let left = MARGIN as f32;
+            let right = w - left;
+            let (now, total, seekable) = f.progress.unwrap_or_default();
+            let elapsed = if total > 0 {
+                timestamp(now)
+            } else {
+                "–:––".to_string()
+            };
+            let end = if total > 0 {
+                timestamp(total)
+            } else {
+                "–:––".to_string()
+            };
+            let muted = 0xc2d3ce;
+            text(
+                &elapsed,
+                4.,
+                cy - 12.,
+                left - 2.,
+                cy + 12.,
+                12.,
+                muted,
+                center,
+                regular,
+                0,
+            )?;
+            text(
+                &end,
+                right + 2.,
+                cy - 12.,
+                w - 4.,
+                cy + 12.,
+                12.,
+                muted,
+                center,
+                regular,
+                0,
+            )?;
+            let line = |x: f32, y: f32, r: f32, b: f32, stroke: f32| {
+                target.DrawLine(
+                    D2D_POINT_2F { x, y },
+                    D2D_POINT_2F { x: r, y: b },
+                    &brush,
+                    stroke,
+                    None,
+                );
+            };
+            brush.SetColor(&color(0xffffff, 0.30));
+            line(left, cy, right, cy, 4.);
+            if total > 0 {
+                let px = left + (right - left) * (now as f32 / total as f32).clamp(0., 1.);
+                brush.SetColor(&color(if seekable { accent } else { muted }, 1.));
+                line(left, cy, px, cy, 4.);
+                if seekable {
+                    target.FillEllipse(
+                        &D2D1_ELLIPSE {
+                            point: D2D_POINT_2F { x: px, y: cy },
+                            radiusX: 5.,
+                            radiusY: 5.,
+                        },
+                        &brush,
+                    );
+                }
+            }
+            brush.SetColor(&color(muted, 0.65));
+            for len in [5., 10.] {
+                line(w - 9. - len, h - 9., w - 9., h - 9. - len, 1.3);
+            }
             let y = h - 24.;
             icon("\u{e892}", w / 2. - 47., y, 0xe3eae8, 16.)?;
             brush.SetColor(&color(accent, 1.));
@@ -264,7 +347,7 @@ impl Renderer {
                 &format!("{}%", s.opacity),
                 w - 90.,
                 y - 17.,
-                w - 18.,
+                w - 30.,
                 y + 17.,
                 12.,
                 0xc2d3ce,
@@ -275,7 +358,12 @@ impl Renderer {
         }
         let size = s.size as f32;
         let small = (size * 0.68).max(13.);
-        let mut y = if s.clean { 8. } else { 41. };
+        let available = h - chrome(s) as f32;
+        let secondary = size + 6.;
+        let main = (available - (s.lines - 1) as f32 * secondary).min(size * 3.9 + 12.);
+        let padding =
+            ((available - main - (s.lines - 1) as f32 * secondary) / s.lines as f32).max(0.);
+        let mut y = if s.clean { 8. } else { 41. } + padding / 2.;
         if s.lines == 3 {
             text(
                 &f.rows[0],
@@ -289,14 +377,14 @@ impl Renderer {
                 regular,
                 1,
             )?;
-            y += size + 6.;
+            y += secondary + padding;
         }
         text(
             &f.rows[1],
             14.,
             y,
             w - 14.,
-            y + size * 2. + 12.,
+            y + main,
             size,
             accent,
             center,
@@ -307,7 +395,7 @@ impl Renderer {
             },
             1,
         )?;
-        y += size * 2. + 12.;
+        y += main + padding;
         if s.lines >= 2 {
             text(
                 &f.rows[2],

@@ -6,6 +6,8 @@ use std::sync::mpsc::Sender;
 pub struct Settings {
     pub open_start: bool,
     pub width: i32,
+    pub height: i32,
+    pub clean_height: i32,
     pub size: i32,
     pub lines: i32,
     pub clean: bool,
@@ -24,6 +26,8 @@ impl Default for Settings {
         Self {
             open_start: false,
             width: 600,
+            height: 0,
+            clean_height: 0,
             size: 24,
             lines: 3,
             clean: false,
@@ -45,9 +49,12 @@ pub struct Track {
     pub clock: Clock,
     pub playing: bool,
     pub timed: bool,
+    pub duration_ms: i64,
+    pub seekable: bool,
 }
 #[derive(Default, PartialEq)]
 pub struct Frame {
+    pub progress: Option<(i64, i64, bool)>,
     pub title: String,
     pub rows: [String; 3],
     pub info: String,
@@ -79,6 +86,7 @@ impl State {
         let Some(t) = &self.track else {
             return (
                 Frame {
+                    progress: None,
                     title: "FloatLyrics".into(),
                     rows: [
                         "".into(),
@@ -100,10 +108,23 @@ impl State {
             playing: t.playing,
             ..Default::default()
         };
+        let mut timer = None;
+        if !s.clean && t.duration_ms > 0 {
+            let ms = t.clock.now().clamp(0, t.duration_ms);
+            let elapsed = if ms == t.duration_ms {
+                ms
+            } else {
+                ms / 1000 * 1000
+            };
+            f.progress = Some((elapsed, t.duration_ms, t.seekable));
+            if ms < t.duration_ms && t.playing {
+                timer = t.clock.delay((elapsed + 1000).min(t.duration_ms));
+            }
+        }
         if self.lines.rows.is_empty() {
             f.rows[1] = self.status.into();
             f.info = if t.playing { "播放中" } else { "已暫停" }.into();
-            return (f, None);
+            return (f, timer);
         }
         let sync = self.lines.sync && t.timed;
         let index = if sync {
@@ -111,10 +132,11 @@ impl State {
         } else {
             self.manual
         };
-        let mut timer = None;
         if sync {
             if let Some((stamp, _)) = self.lines.rows.get((index + 1) as usize) {
-                timer = t.clock.delay(*stamp - s.offset);
+                if let Some(time) = t.clock.delay(*stamp - s.offset) {
+                    timer = Some(timer.map_or(time, |p| p.min(time)))
+                }
             }
             f.info = if !t.playing {
                 "已暫停".into()
@@ -167,6 +189,8 @@ mod tests {
                 ..Default::default()
             },
             timed: true,
+            duration_ms: 0,
+            seekable: false,
             playing: false,
             clock: Clock {
                 base: ms,
@@ -208,6 +232,33 @@ mod tests {
         let s: Settings = serde_json::from_str(r#"{"pin":true}"#).unwrap();
         assert!(s.pin);
         assert_eq!(s.opacity, 65);
+    }
+    #[test]
+    fn progress_without_lyrics_and_with_offset() {
+        let mut s = State::default();
+        let mut t = track("A", 12345);
+        t.duration_ms = 200000;
+        t.seekable = true;
+        t.clock.rate = 1.;
+        t.playing = true;
+        let (tx, _) = channel();
+        s.load(Some(t), &tx, false);
+        let mut cfg = Settings {
+            offset: 5000,
+            ..Default::default()
+        };
+        let (f, delay) = s.frame(&cfg);
+        assert_eq!(f.progress, Some((12000, 200000, true)));
+        assert!(delay.unwrap() <= 1000);
+        s.accept(s.generation, Ok(Lines::parse("[00:00]a\n[00:17.50]b")));
+        assert!(s.frame(&cfg).1.unwrap() <= 170);
+        cfg.clean = true;
+        assert!(s.frame(&cfg).0.progress.is_none());
+        let t = s.track.as_mut().unwrap();
+        t.clock.rate = 0.;
+        t.playing = false;
+        cfg.clean = false;
+        assert!(s.frame(&cfg).1.is_none());
     }
     #[test]
     fn without_timeline() {

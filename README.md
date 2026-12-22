@@ -1,6 +1,13 @@
-# FloatLyrics Windows 0.2.0
+# FloatLyrics Windows 0.3.0
 
 適用於 Windows 10 1809 以上與 Windows 11 x64。解壓縮後直接執行 FloatLyrics.exe。這是未簽章測試版，請先確認下載來源。
+
+## 視窗縮放與播放進度
+
+- 拖曳歌詞視窗四邊或四角可調整寬高，拖曳中間文字移動。字體大小用 Ctrl + 滾輪調整。視窗會記住位置、寬度，以及一般和純歌詞兩種模式各自的高度。最小高度隨字級和行數調整。
+- 右鍵選「歌詞行數與視窗大小」→「還原預設大小」可回到寬度 600、自動高度。滑鼠穿透開啟時，先用 Ctrl + Alt + L 或系統匣選單解除穿透。
+- 一般模式下，播放按鈕上方會顯示時間和進度。點選時間軸或拖曳圓點後放開即可跳轉。拖曳時切歌會取消這次跳轉。純歌詞模式會隱藏時間軸。
+- 內建播放器使用網站的媒體時間，外部模式使用 Windows 媒體控制。若播放器未提供總長度或禁止跳轉，進度條會停用或僅顯示時間。歌詞提前或延後不改變實際播放時間。
 
 ## 內建 YouTube Music
 
@@ -51,7 +58,7 @@ cargo build --locked --release
 Start-Process .\target\release\floatlyrics.exe -ArgumentList '--smoke-test' -PassThru -Wait | Select-Object ExitCode
 ```
 
-另以 --player-test 參數測試內建 WebView2 視窗。測試頁面在本機模擬暫停的播放項目，驗證媒體資料傳到 Rust，未登入 Google。視窗測試的正常結束碼為 0。它會建立透明視窗並切換三種背景不透明度與置頂，不連線播放器。GitHub Actions 在 main 推送和 PR 時建置。推送 v 開頭的版本標籤，或在 main 推送提交訊息恰為 Release vX.Y.Z 的版本提交後，會自動發行通過建置的 ZIP。每次建置另在 Windows 執行器量測無播放器時的閒置占用，結果記在 Actions 摘要。
+另以 --player-test 參數測試內建 WebView2 視窗。測試頁面在本機建立 4 秒無聲 WAV，驗證媒體資訊傳回 Rust 並跳至第 2 秒，全程未登入 Google。視窗測試的正常結束碼為 0。它會建立透明視窗並切換三種背景不透明度與置頂，不連線播放器。GitHub Actions 在 main 推送和 PR 時建置。推送 v 開頭的版本標籤，或在 main 推送提交訊息恰為 Release vX.Y.Z 的版本提交後，會自動發行通過建置的 ZIP。每次建置另在 Windows 執行器量測無播放器時的閒置占用，結果記在 Actions 摘要。
 
 選用的實際資料測試需將 LRCLIB 搜尋 Coldplay 的 Yellow 所得 JSON 檔案路徑指定給環境變數 LRCLIB_FIXTURE，再執行 `cargo test response_fixture -- --ignored`。資料檔不隨程式散布。
 

@@ -20,6 +20,7 @@ pub enum Cmd {
     Prev,
     Play,
     Source(u8),
+    Seek(i64, Song),
 }
 struct Watch(Session, Option<Token>, Option<Token>, Option<Token>);
 impl Drop for Watch {
@@ -137,6 +138,12 @@ fn track(s: &Session) -> Result<Track> {
             rate,
         },
         timed: duration > 0 || pos > 0,
+        duration_ms: duration.clamp(0, 86_400_000),
+        seekable: duration > 0
+            && info
+                .Controls()
+                .and_then(|v| v.IsPlaybackPositionEnabled())
+                .unwrap_or(false),
     })
 }
 pub fn listen(tx: Sender<Cmd>, rx: Receiver<Cmd>, mut source: u8, send: impl Fn(Option<Track>)) {
@@ -186,6 +193,14 @@ pub fn listen(tx: Sender<Cmd>, rx: Receiver<Cmd>, mut source: u8, send: impl Fn(
             }
             if let Some(w) = &watched {
                 let _ = match c {
+                    Cmd::Seek(ms, song) => {
+                        if !track(&w.0).is_ok_and(|t| {
+                            t.song == song && t.seekable && ms >= 0 && ms < t.duration_ms
+                        }) {
+                            continue;
+                        }
+                        w.0.TryChangePlaybackPositionAsync(ms * 10_000)
+                    }
                     Cmd::Next => w.0.TrySkipNextAsync(),
                     Cmd::Prev => w.0.TrySkipPreviousAsync(),
                     Cmd::Play => w.0.TryTogglePlayPauseAsync(),

@@ -28,7 +28,7 @@ impl Drop for Handle {
 fn request(path: &str) -> Result<Vec<Record>, &'static str> {
     unsafe {
         let agent = Handle::new(WinHttpOpen(
-            w!("FloatLyrics/0.2.0 (https://github.com/gord992001/FloatLyrics-Windows)"),
+            w!("FloatLyrics/0.3.0 (https://github.com/gord992001/FloatLyrics-Windows)"),
             WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
             null(),
             null(),

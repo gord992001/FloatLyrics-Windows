@@ -34,6 +34,8 @@ struct Snapshot {
     duration: f64,
     rate: f64,
     playing: bool,
+    #[serde(default)]
+    seekable: bool,
 }
 pub fn decode(origin: &str, json: &str) -> Option<Track> {
     if !origin.starts_with(HOME) || json.len() > 16384 {
@@ -65,6 +67,8 @@ pub fn decode(origin: &str, json: &str) -> Option<Track> {
         },
         playing: data.playing,
         timed: true,
+        duration_ms: (data.duration * 1000.).round() as i64,
+        seekable: data.seekable && data.duration > 0.,
     })
 }
 #[cfg(test)]

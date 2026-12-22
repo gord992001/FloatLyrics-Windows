@@ -12,6 +12,7 @@
     const current = v && title && !v.ended && !document.querySelector(".html5-video-player.ad-showing") ? {
       title, artist, album: metadata?.album || "", position: v.currentTime,
       duration: Number.isFinite(v.duration) ? v.duration : 0,
+      seekable: v.seekable.length > 0 && Number.isFinite(v.duration),
       rate: v.playbackRate, playing: !v.paused && v.readyState >= 3
     } : null;
     const key = JSON.stringify(current);

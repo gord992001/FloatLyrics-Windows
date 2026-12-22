@@ -1,3 +1,4 @@
+use crate::layout::*;
 use crate::{
     lyrics::{Lines, Song},
     media::{self, Cmd},
@@ -49,7 +50,7 @@ const CLEAR: usize = 20;
 const EARLY: usize = 21;
 const LATE: usize = 22;
 const ZERO: usize = 23;
-const CLICK: usize = 24;
+const FIT: usize = 24;
 const WHEEL: usize = 25;
 const BROWSER: usize = 26;
 const OPEN_START: usize = 27;
@@ -71,7 +72,7 @@ impl Settings {
             .and_then(|v| serde_json::from_slice(&v).ok())
             .unwrap_or_default();
         s.size = s.size.clamp(14, 60);
-        s.width = s.width.clamp(380, 1550);
+        s.width = s.width.clamp(MIN_W, MAX_W);
         s.opacity = s.opacity.clamp(0, 100);
         s.lines = s.lines.clamp(1, 3);
         s.font = s.font.min(2);
@@ -180,7 +181,8 @@ unsafe fn menu(h: HWND, s: &Settings, pass: bool) -> usize {
             s.opacity == i as i32 * 5,
         )
     }
-    let layout = sub(m, "歌詞行數與寬度");
+    let layout = sub(m, "歌詞行數與視窗大小");
+    item(layout, FIT, "還原預設大小", false);
     for (i, v) in ["單行", "雙行", "三行"].iter().enumerate() {
         item(layout, 130 + i, v, s.lines == 1 + i as i32)
     }
@@ -236,7 +238,34 @@ unsafe extern "system" fn proc(h: HWND, msg: u32, w: usize, l: isize) -> isize {
     }
     let action = match msg {
         WM_RBUTTONUP => MENU,
-        WM_LBUTTONDOWN => CLICK,
+        WM_SETCURSOR if (l & 65535) == HTCLIENT as isize => {
+            let mut p = zeroed();
+            let mut r: RECT = zeroed();
+            GetCursorPos(&mut p);
+            GetWindowRect(h, &mut r);
+            let scale = GetDpiForWindow(h).max(96) as f32 / 96.;
+            let dip = |v: i32| (v as f32 / scale).floor() as i32;
+            let (x, y, wid, ht) = (
+                dip(p.x - r.left),
+                dip(p.y - r.top),
+                dip(r.right - r.left),
+                dip(r.bottom - r.top),
+            );
+            let cursor = match edge(x, y, wid, ht) {
+                LEFT | RIGHT => IDC_SIZEWE,
+                TOP | BOTTOM => IDC_SIZENS,
+                5 | 10 => IDC_SIZENWSE,
+                6 | 9 => IDC_SIZENESW,
+                _ if CAN_SEEK.with(|v| v.get()) && rail(x, y, wid, ht) => IDC_HAND,
+                _ => IDC_ARROW,
+            };
+            SetCursor(LoadCursorW(null_mut(), cursor));
+            return 1;
+        }
+        WM_CAPTURECHANGED | WM_CANCELMODE => {
+            PostMessageW(h, UPDATE, 0, 0);
+            return 0;
+        }
         WM_MOUSEWHEEL => {
             PostMessageW(h, ACTION, WHEEL, w as isize);
             return 0;
@@ -350,6 +379,23 @@ unsafe fn place(h: HWND, s: &Settings, pass: bool, move_it: bool) {
         0,
         SWP_NOACTIVATE | SWP_NOSIZE | if move_it { 0 } else { SWP_NOMOVE },
     );
+}
+thread_local! {static CAN_SEEK:std::cell::Cell<bool>=const{std::cell::Cell::new(false)};}
+#[derive(Clone, Copy)]
+enum Drag {
+    Size(Resize),
+    Seek {
+        generation: u64,
+        duration: i64,
+        target: i64,
+    },
+}
+fn logical(l: isize, dpi: u32) -> (i32, i32) {
+    let scale = dpi.max(96) as f32 / 96.;
+    (
+        ((l as i16) as f32 / scale).floor() as i32,
+        (((l >> 16) as i16) as f32 / scale).floor() as i32,
+    )
 }
 unsafe fn hit(h: HWND, s: &Settings, l: isize) -> usize {
     if !s.clean {
@@ -469,6 +515,31 @@ pub unsafe fn run() {
                 std::process::exit(6)
             }
         }
+        let mut example = last;
+        example.progress = Some((65000, 180000, true));
+        for (dpi, side, point) in [
+            (96, RIGHT | BOTTOM, (100, 50)),
+            (144, LEFT | TOP, (60, 30)),
+            (120, RIGHT | BOTTOM, (-1500, -750)),
+        ] {
+            let r = Resize {
+                edge: side,
+                anchor: (0, 0),
+                pos: (100, 100),
+                size: dimensions(&s),
+                dpi,
+            };
+            r.apply(&mut s, point);
+            let (w, ht) = dimensions(&s);
+            let mut bounds: RECT = zeroed();
+            if renderer.paint(h, &s, &example, dpi).is_err()
+                || GetWindowRect(h, &mut bounds) == 0
+                || bounds.right - bounds.left != (w * dpi as i32 + 48) / 96
+                || bounds.bottom - bounds.top != (ht * dpi as i32 + 48) / 96
+            {
+                std::process::exit(7);
+            }
+        }
         DestroyWindow(h);
         return;
     }
@@ -500,10 +571,105 @@ pub unsafe fn run() {
             update(Event::Lyrics(id, net::fetch(&song, fresh)));
         }
     });
+    let mut drag: Option<Drag> = None;
     let mut msg: MSG = zeroed();
     while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
         let mut force = false;
-        if msg.message == UPDATE {
+        if drag.is_some() && GetCapture() != h {
+            drag = None;
+            force = true;
+        }
+        if msg.hwnd == h && msg.message == WM_LBUTTONDOWN && drag.is_none() {
+            let dpi = GetDpiForWindow(h).max(96);
+            let (x, y) = logical(msg.lParam, dpi);
+            let (w, ht) = dimensions(&s);
+            let side = edge(x, y, w, ht);
+            if side != 0 {
+                let mut r = zeroed();
+                GetWindowRect(h, &mut r);
+                drag = Some(Drag::Size(Resize {
+                    edge: side,
+                    anchor: (msg.pt.x, msg.pt.y),
+                    pos: (r.left, r.top),
+                    size: (w, ht),
+                    dpi,
+                }));
+            } else if !s.clean && rail(x, y, w, ht) {
+                let Some(t) = state
+                    .track
+                    .as_ref()
+                    .filter(|t| t.seekable && t.duration_ms > 0)
+                else {
+                    continue;
+                };
+                drag = Some(Drag::Seek {
+                    generation: state.generation,
+                    duration: t.duration_ms,
+                    target: seek_ms(x, w, t.duration_ms),
+                });
+            } else {
+                let action = hit(h, &s, msg.lParam);
+                if action != 0 {
+                    PostMessageW(h, ACTION, action, 0);
+                }
+                continue;
+            }
+            SetCapture(h);
+        } else if msg.hwnd == h
+            && drag.is_some()
+            && matches!(msg.message, WM_MOUSEMOVE | WM_LBUTTONUP)
+        {
+            let done = msg.message == WM_LBUTTONUP;
+            match drag.take() {
+                Some(Drag::Size(r)) => {
+                    r.apply(&mut s, (msg.pt.x, msg.pt.y));
+                    if let Some((left, top)) = s.pos {
+                        SetWindowPos(
+                            h,
+                            null_mut(),
+                            left,
+                            top,
+                            0,
+                            0,
+                            SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+                        );
+                    }
+                    force = true;
+                    if done {
+                        s.store()
+                    } else {
+                        drag = Some(Drag::Size(r));
+                    }
+                }
+                Some(Drag::Seek {
+                    generation,
+                    duration,
+                    ..
+                }) if generation == state.generation => {
+                    let (x, _) = logical(msg.lParam, GetDpiForWindow(h));
+                    let target = seek_ms(x, s.width, duration);
+                    if !done {
+                        drag = Some(Drag::Seek {
+                            generation,
+                            duration,
+                            target,
+                        })
+                    } else if let Some(t) = state.track.as_mut().filter(|t| t.seekable) {
+                        if embedded.is_null() {
+                            let _ = tx.send(Cmd::Seek(target, t.song.clone()));
+                        } else {
+                            PostMessageW(embedded, player::CONTROL, 13, target as isize);
+                        }
+                        t.clock.base = target;
+                        t.clock.sampled = std::time::Instant::now();
+                    }
+                }
+                _ => {}
+            }
+            if drag.is_none() {
+                ReleaseCapture();
+            }
+        } else if msg.message == UPDATE {
             for event in events.try_iter() {
                 match event {
                     Event::Media(t) => if embedded.is_null(){state.load(t,&jobs,false)},
@@ -525,9 +691,7 @@ pub unsafe fn run() {
             } else {
                 msg.wParam
             };
-            if a == CLICK {
-                a = hit(h, &s, msg.lParam)
-            }
+
             if a == MENU {
                 a = menu(h, &s, pass);
                 PostMessageW(h, UPDATE, 0, 0);
@@ -537,6 +701,11 @@ pub unsafe fn run() {
             }
             let mut move_it = false;
             match a {
+                FIT => {
+                    s.width = 600;
+                    s.height = 0;
+                    s.clean_height = 0;
+                }
                 PIN => s.pin = !s.pin,
                 CLEAN => s.clean = !s.clean,
                 PASS => {
@@ -682,9 +851,22 @@ pub unsafe fn run() {
             DispatchMessageW(&msg);
             continue;
         }
+        if matches!(drag,Some(Drag::Seek{generation,..}) if generation!=state.generation) {
+            drag = None;
+            ReleaseCapture();
+        }
         KillTimer(h, 1);
         if IsWindowVisible(h) != 0 {
-            let (f, delay) = state.frame(&s);
+            let (mut f, mut delay) = state.frame(&s);
+            if let Some(Drag::Seek {
+                target, duration, ..
+            }) = drag
+            {
+                f.progress = Some((target, duration, true));
+                f.info = "放開跳轉".into();
+                delay = None;
+            }
+            CAN_SEEK.with(|v| v.set(f.progress.is_some_and(|p| p.2)));
             if (force || f != last) && renderer.paint(h, &s, &f, GetDpiForWindow(h)).is_ok() {
                 last = f
             }

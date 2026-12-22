@@ -1,6 +1,7 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 #![cfg_attr(not(windows), allow(dead_code))]
 mod bridge;
+mod layout;
 mod lyrics;
 #[cfg(windows)]
 mod media;

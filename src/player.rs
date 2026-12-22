@@ -222,6 +222,7 @@ unsafe fn attach(
                 if url.starts_with(bridge::HOME) {
                     script(&v, include_str!("player.js"))?;
                 } else if smoke && url == "about:blank" {
+                    script(&v, include_str!("seek-test.js"))?;
                     script(
                         &v,
                         &include_str!("player.js").replace("https://music.youtube.com", "null"),
@@ -251,7 +252,20 @@ unsafe fn attach(
                         .as_ref()
                         .is_some_and(|t| t.song.title == "視窗測試" && !t.playing)
                 {
-                    PostMessageW(h, TESTED, 0, 0);
+                    if let Some(t) = track
+                        .as_ref()
+                        .filter(|t| t.duration_ms == 4000 && t.seekable)
+                    {
+                        match t.clock.base {
+                            0 => {
+                                PostMessageW(h, CONTROL, 13, 2000);
+                            }
+                            1999..=2001 => {
+                                PostMessageW(h, TESTED, 0, 0);
+                            }
+                            _ => {}
+                        }
+                    }
                 }
                 if track.is_some() || json == "null" {
                     send(Notice::Music(track));
@@ -315,6 +329,19 @@ unsafe fn run(send: impl Fn(Notice) + Clone + 'static, smoke: bool) -> Result<()
                 OVERLAY => {
                     send(Notice::Overlay);
                     continue;
+                }
+                13 if source(&view).is_ok_and(|s| {
+                    s.starts_with(bridge::HOME) || (smoke && s == "about:blank")
+                }) =>
+                {
+                    let ms = msg.lParam.clamp(0, 86_400_000);
+                    let code = include_str!("seek.js").replace("TARGET_MS", &ms.to_string());
+                    let code = if smoke {
+                        code.replace("https://music.youtube.com", "null")
+                    } else {
+                        code
+                    };
+                    script(&view, &code)
                 }
                 10..=12 if source(&view).is_ok_and(|s| s.starts_with(bridge::HOME)) => {
                     let action=match msg.wParam{10=>"const v=document.querySelector('video,audio');if(v){if(v.paused)v.play();else v.pause();}",11=>"document.querySelector('ytmusic-player-bar .previous-button')?.click()",_=>"document.querySelector('ytmusic-player-bar .next-button')?.click()"};
