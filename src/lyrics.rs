@@ -18,7 +18,7 @@ pub struct Record {
     pub plain_lyrics: Option<String>,
     pub instrumental: bool,
 }
-#[derive(Default, Debug)]
+#[derive(Clone, Default, Debug)]
 pub struct Lines {
     pub rows: Vec<(i64, String)>,
     pub sync: bool,

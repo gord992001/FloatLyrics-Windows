@@ -1,8 +1,8 @@
-# FloatLyrics Windows 0.4.1
+# FloatLyrics Windows 0.5.0
 
 在 Windows 桌面顯示 YouTube Music 的同步歌詞。可以置頂、調整透明度和視窗大小，或雙擊歌詞切換成純歌詞模式。
 
-[下載 Windows x64 版（ZIP）](https://github.com/gord992001/FloatLyrics-Windows/releases/download/v0.4.1/FloatLyrics-Windows-x64.zip) · [版本說明與 SHA-256 校驗檔](https://github.com/gord992001/FloatLyrics-Windows/releases/tag/v0.4.1) · [SaHua Lab](https://gord992001.github.io/sahua-lab/#floatlyrics-windows)
+[下載 Windows x64 版（ZIP）](https://github.com/gord992001/FloatLyrics-Windows/releases/download/v0.5.0/FloatLyrics-Windows-x64.zip) · [版本說明與 SHA-256 校驗檔](https://github.com/gord992001/FloatLyrics-Windows/releases/tag/v0.5.0) · [SaHua Lab](https://gord992001.github.io/sahua-lab/#floatlyrics-windows)
 
 適用於 Windows 10 1809 以上與 Windows 11 x64。解壓縮後直接執行 FloatLyrics.exe。這是未簽章測試版，請先確認下載來源。
 
@@ -54,6 +54,13 @@
 | 歌詞與同步 | 手動重查、清除快取、每次提前或延後 0.25 秒，最多 10 秒。時間差套用到所有歌曲。 |
 
 只有 LRCLIB 提供時間標記、播放器也提供進度時才自動換行。無法匹配時可試著改播專輯版。現場版、MV、翻唱或歌名附加說明可能找不到歌詞。若切換螢幕後看不見視窗，請用系統匣選單移回主螢幕。
+
+## v0.5.0 歌詞快取與設定
+
+- 右鍵選「歌詞與同步」→「歌詞快取」，可查看磁碟用量和記憶體裡的歌曲數量。選「清除磁碟與記憶體快取」會保留正在顯示的歌詞、個人設定與瀏覽器登入狀態。
+- 優先使用記憶體中最近的 100 首歌詞，再查本機檔案。磁碟上限 50 MB（50,000,000 位元組，按歌詞 JSON 檔案大小計算），啟動及寫入時優先移除最久沒用的歌詞。這個上限不包含檔案系統額外空間、Chrome、Edge 或 WebView2 的資料。
+- 重播時不重寫歌詞內容。正常結束時，每個重複使用的檔案最多更新一次使用時間，供下次啟動排序。手動重新查詢會略過兩層快取。
+- 連續更改設定會在操作停止約 2 秒後合併儲存。正常結束程式前會先儲存未寫入的變更，強制終止可能遺失最後的調整。
 
 ## 資料與移除
 

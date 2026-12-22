@@ -82,9 +82,39 @@ impl Settings {
         s.offset = s.offset.clamp(-10000, 10000);
         s
     }
-    fn store(&self) {
-        if let Ok(v) = serde_json::to_vec_pretty(self) {
-            let _ = fs::write(net::dir().join("settings.json"), v);
+    fn store(&self) -> bool {
+        let folder = net::dir();
+        let temp = folder.join("settings.tmp");
+        serde_json::to_vec_pretty(self).is_ok_and(|data| {
+            fs::write(&temp, data)
+                .and_then(|_| fs::rename(&temp, folder.join("settings.json")))
+                .is_ok()
+        })
+    }
+}
+
+const SAVE_TIMER: usize = 2;
+struct Saver {
+    saved: Settings,
+    due: Option<std::time::Instant>,
+}
+impl Saver {
+    unsafe fn schedule(&mut self, h: HWND, s: &Settings) {
+        if *s == self.saved {
+            KillTimer(h, SAVE_TIMER);
+            self.due = None;
+            return;
+        }
+        self.due = Some(std::time::Instant::now() + std::time::Duration::from_secs(2));
+        if SetTimer(h, SAVE_TIMER, 2000, None) == 0 {
+            self.flush(h, s);
+        }
+    }
+    unsafe fn flush(&mut self, h: HWND, s: &Settings) {
+        KillTimer(h, SAVE_TIMER);
+        self.due = None;
+        if *s != self.saved && s.store() {
+            self.saved = s.clone();
         }
     }
 }
@@ -226,7 +256,14 @@ unsafe fn menu(h: HWND, s: &Settings, pass: bool) -> usize {
         &format!("重設時間差（目前 {:+.2} 秒）", s.offset as f64 / 1000.),
         false,
     );
-    item(lyrics, CLEAR, "清除歌詞快取", false);
+    let cache_menu = sub(lyrics, "歌詞快取");
+    AppendMenuW(
+        cache_menu,
+        MF_STRING | MF_GRAYED,
+        0,
+        wide(&net::usage()).as_ptr(),
+    );
+    item(cache_menu, CLEAR, "清除磁碟與記憶體快取", false);
     item(m, AUTO, "登入 Windows 時啟動", startup(false));
     item(m, RESET, "移回主螢幕並解除穿透", false);
     item(m, QUIT, "結束 FloatLyrics", false);
@@ -352,6 +389,7 @@ unsafe fn tray(h: HWND, op: u32) -> bool {
     ok
 }
 enum Event {
+    Cleared(bool),
     Player(Notice),
     Media(Option<Track>),
     Lyrics(u64, Result<Lines, &'static str>),
@@ -550,6 +588,10 @@ pub unsafe fn run() {
         DestroyWindow(h);
         return;
     }
+    let mut saver = Saver {
+        saved: s.clone(),
+        due: None,
+    };
     let mut tray_ok = tray(h, NIM_ADD);
     let taskbar = RegisterWindowMessageW(w!("TaskbarCreated"));
     let hotkey = RegisterHotKey(h, 1, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 0x4c) != 0;
@@ -562,6 +604,8 @@ pub unsafe fn run() {
             PostMessageW(address as HWND, UPDATE, 0, 0);
         }
     };
+    let clear_notify = update.clone();
+    let mut clearing: Option<thread::JoinHandle<()>> = None;
     let player_notify = update.clone();
     let mut embedded: HWND = null_mut();
     let mut starting = false;
@@ -574,6 +618,7 @@ pub unsafe fn run() {
     let src = s.source;
     thread::spawn(move || media::listen(mt, rx, src, |t| music(Event::Media(t))));
     thread::spawn(move || {
+        net::cache();
         while let Ok(job) = requests.recv() {
             let (id, song, fresh) = requests.try_iter().last().unwrap_or(job);
             update(Event::Lyrics(id, net::fetch(&song, fresh)));
@@ -690,7 +735,7 @@ pub unsafe fn run() {
                     }
                     force = true;
                     if done {
-                        s.store()
+                        saver.schedule(h, &s)
                     } else {
                         drag = Some(Drag::Size(r));
                     }
@@ -737,9 +782,18 @@ pub unsafe fn run() {
                        Notice::Failure=>{if MessageBoxW(h,w!("內建播放器無法啟動，請確認已安裝 Microsoft Edge WebView2 Runtime。要改用 Chrome 或 Edge 獨立視窗嗎？"),w!("FloatLyrics"),MB_ICONWARNING|MB_YESNO)==IDYES{PostMessageW(h,ACTION,180,0);}},
                        Notice::Closed=>{starting=false;embedded=null_mut();state.load(None,&jobs,false);let _=tx.send(Cmd::Refresh);}
                     },
+                    Event::Cleared(ok)=>{
+                        clearing=None;
+                        if !ok {error("部分歌詞檔無法清除，請稍後再試。")}
+                    }
                     Event::Lyrics(id, result) => state.accept(id, result),
                 }
             }
+        } else if msg.hwnd == h && msg.message == WM_TIMER && msg.wParam == SAVE_TIMER {
+            if saver.due.is_some_and(|d| std::time::Instant::now() >= d) {
+                saver.flush(h, &s);
+            }
+            continue;
         } else if msg.message == WM_TIMER && msg.wParam == 1 {
         } else if msg.message == ACTION || msg.message == taskbar {
             lyric_clicked = false;
@@ -755,7 +809,7 @@ pub unsafe fn run() {
             }
             if (180..184).contains(&a) {
                 s.player_mode = Mode::ALL[a - 180];
-                s.store();
+                saver.schedule(h, &s);
                 a = LAUNCH;
             }
             if a == 0 {
@@ -839,7 +893,7 @@ pub unsafe fn run() {
                         preferred = browser.preferred_source();
                         if s.source != 0 && s.source != preferred - 2 {
                             s.source = 0;
-                            s.store();
+                            saver.schedule(h, &s);
                         }
                         state.load(None, &jobs, false);
                         let _ = tx.send(Cmd::Source(if s.source == 0 {
@@ -893,7 +947,14 @@ pub unsafe fn run() {
                     }
                 }
                 CLEAR => {
-                    let _ = fs::remove_dir_all(net::dir().join("cache"));
+                    if clearing.is_none() {
+                        let notify = clear_notify.clone();
+                        clearing = Some(thread::spawn(move || {
+                            let ok = net::cache().lock().unwrap().clear();
+                            notify(Event::Cleared(ok));
+                        }));
+                    }
+                    continue;
                 }
                 EARLY => s.offset = (s.offset + 250).min(10000),
                 LATE => s.offset = (s.offset - 250).max(-10000),
@@ -935,7 +996,7 @@ pub unsafe fn run() {
                 a,
                 PLAY | PREV | NEXT | TRAY_ADD | SHOW | HIDE | PASS | REFRESH | LAUNCH | RETRY
             ) {
-                s.store();
+                saver.schedule(h, &s);
             }
         } else {
             TranslateMessage(&msg);
@@ -966,6 +1027,11 @@ pub unsafe fn run() {
             }
         }
     }
+    saver.flush(h, &s);
+    if let Some(task) = clearing {
+        let _ = task.join();
+    }
+    net::finish();
     if !embedded.is_null() {
         SendMessageTimeoutW(embedded, WM_CLOSE, 0, 0, SMTO_ABORTIFHUNG, 1000, null_mut());
     }

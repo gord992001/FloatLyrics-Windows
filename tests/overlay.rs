@@ -57,7 +57,7 @@ fn double_click_lyrics_round_trip() {
     unsafe {
         SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let tmp = std::env::temp_dir().join(format!("FloatLyrics-test-{}", std::process::id()));
-        let app = App(Command::new(env!("CARGO_BIN_EXE_floatlyrics"))
+        let mut app = App(Command::new(env!("CARGO_BIN_EXE_floatlyrics"))
             .env("LOCALAPPDATA", &tmp)
             .spawn()
             .unwrap());
@@ -88,6 +88,32 @@ fn double_click_lyrics_round_trip() {
         double_click(h, x, rail);
         sleep(Duration::from_millis(250));
         assert_eq!(rect(h).bottom, full.bottom);
+        // Round-tripping to the original mode cancels the pending write.
+        let file = tmp.join("FloatLyrics").join("settings.json");
+        assert!(!file.exists());
+        let wheel = |amount: i16| {
+            assert_ne!(
+                PostMessageW(h, WM_MOUSEWHEEL, ((amount as u16 as usize) << 16) | 4, 0),
+                0
+            )
+        };
+        wheel(120);
+        sleep(Duration::from_millis(1100));
+        wheel(120);
+        sleep(Duration::from_millis(1100));
+        assert!(!file.exists());
+        let opacity = || {
+            serde_json::from_slice::<serde_json::Value>(&std::fs::read(&file).unwrap()).unwrap()
+                ["opacity"]
+                .as_i64()
+                .unwrap()
+        };
+        wait_for(|| file.is_file());
+        assert_eq!(opacity(), 75);
+        wheel(-120);
+        assert_ne!(PostMessageW(h, WM_CLOSE, 0, 0), 0);
+        wait_for(|| app.0.try_wait().unwrap().is_some());
+        assert_eq!(opacity(), 70);
         drop(app);
         let _ = std::fs::remove_dir_all(tmp);
     }

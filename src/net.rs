@@ -1,11 +1,11 @@
-use crate::lyrics::*;
+use crate::{cache::Cache, lyrics::*};
 use std::{
     ffi::c_void,
     fs,
-    hash::{DefaultHasher, Hash, Hasher},
     path::PathBuf,
     ptr::null,
     ptr::null_mut,
+    sync::{Mutex, OnceLock},
 };
 use windows_sys::{core::w, Win32::Networking::WinHttp::*};
 struct Handle(*mut c_void);
@@ -28,7 +28,7 @@ impl Drop for Handle {
 fn request(path: &str) -> Result<Vec<Record>, &'static str> {
     unsafe {
         let agent = Handle::new(WinHttpOpen(
-            w!("FloatLyrics/0.4.1 (https://github.com/gord992001/FloatLyrics-Windows)"),
+            w!("FloatLyrics/0.5.0 (https://github.com/gord992001/FloatLyrics-Windows)"),
             WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
             null(),
             null(),
@@ -94,21 +94,32 @@ pub fn dir() -> PathBuf {
     let _ = fs::create_dir_all(&dir);
     dir
 }
+static CACHE: OnceLock<Mutex<Cache>> = OnceLock::new();
+pub fn cache() -> &'static Mutex<Cache> {
+    CACHE.get_or_init(|| Mutex::new(Cache::open(dir().join("cache"))))
+}
+pub fn usage() -> String {
+    CACHE
+        .get()
+        .and_then(|c| c.try_lock().ok())
+        .map_or_else(|| "正在整理歌詞快取…".into(), |c| c.usage())
+}
+pub fn finish() {
+    if let Some(c) = CACHE.get() {
+        c.lock().unwrap().flush_times()
+    }
+}
 pub fn fetch(song: &Song, fresh: bool) -> Result<Lines, &'static str> {
-    let mut hash = DefaultHasher::new();
-    song.hash(&mut hash);
-    let cache = dir().join("cache");
-    let path = cache.join(format!("{:016x}.json", hash.finish()));
-    if !fresh {
-        if let Some((key, record)) = fs::read(&path)
-            .ok()
-            .and_then(|v| serde_json::from_slice::<(Song, Record)>(&v).ok())
-        {
-            if key == *song {
-                return Ok(Lines::from_record(&record));
+    // Never hold the cache lock during a network request.
+    let epoch = {
+        let mut c = cache().lock().unwrap();
+        if !fresh {
+            if let Some(lines) = c.get(song) {
+                return Ok(lines);
             }
         }
-    }
+        c.epoch
+    };
     let mut query = format!("/api/search?track_name={}", encode(&song.title));
     if !song.artist.is_empty() {
         query.push_str("&artist_name=");
@@ -116,11 +127,6 @@ pub fn fetch(song: &Song, fresh: bool) -> Result<Lines, &'static str> {
     }
     let record = choose(song, request(&query)?).ok_or("找不到相符歌詞")?;
     let lines = Lines::from_record(&record);
-    if !lines.rows.is_empty() || record.instrumental {
-        let _ = fs::create_dir_all(&cache);
-        if let Ok(v) = serde_json::to_vec(&(song, record)) {
-            let _ = fs::write(path, v);
-        }
-    }
+    cache().lock().unwrap().put(epoch, song, &record, &lines);
     Ok(lines)
 }

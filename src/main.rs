@@ -2,6 +2,7 @@
 #![cfg_attr(not(windows), allow(dead_code))]
 mod app_window;
 mod bridge;
+mod cache;
 mod layout;
 mod lyrics;
 #[cfg(windows)]

@@ -1,7 +1,7 @@
 use crate::lyrics::*;
 use serde::{Deserialize, Serialize};
 use std::sync::mpsc::Sender;
-#[derive(Serialize, Deserialize, Clone)]
+#[derive(Serialize, Deserialize, Clone, PartialEq, Eq)]
 #[serde(default)]
 pub struct Settings {
     pub open_start: bool,
