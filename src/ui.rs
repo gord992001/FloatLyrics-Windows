@@ -1,0 +1,641 @@
+use crate::{
+    lyrics::{Lines, Song},
+    media::{self, Cmd},
+    model::*,
+    net,
+    render::*,
+};
+use std::{
+    fs,
+    mem::{size_of, zeroed},
+    ptr::{null, null_mut},
+    sync::mpsc::*,
+    thread,
+};
+use windows::Win32::System::Com::*;
+use windows_sys::{
+    core::w,
+    Win32::{
+        Foundation::*,
+        Graphics::Gdi::*,
+        System::{LibraryLoader::*, Registry::*, Threading::*},
+        UI::{HiDpi::*, Input::KeyboardAndMouse::*, Shell::*, WindowsAndMessaging::*},
+    },
+};
+const TRAY: u32 = WM_APP + 1;
+const UPDATE: u32 = WM_APP + 2;
+const ACTION: u32 = WM_APP + 3;
+const MENU: usize = 1;
+const PIN: usize = 2;
+const PASS: usize = 3;
+const CLEAN: usize = 4;
+const HIDE: usize = 5;
+const PLAY: usize = 6;
+const PREV: usize = 7;
+const NEXT: usize = 8;
+const QUIT: usize = 9;
+const RETRY: usize = 10;
+const SAVE: usize = 11;
+const SHOW: usize = 12;
+const RESET: usize = 13;
+const AUTO: usize = 14;
+const REFRESH: usize = 15;
+const BOLD: usize = 16;
+const SHADOW: usize = 17;
+const LAUNCH: usize = 18;
+const TRAY_ADD: usize = 19;
+const CLEAR: usize = 20;
+const EARLY: usize = 21;
+const LATE: usize = 22;
+const ZERO: usize = 23;
+const CLICK: usize = 24;
+const WHEEL: usize = 25;
+fn wide(s: &str) -> Vec<u16> {
+    s.encode_utf16().chain([0]).collect()
+}
+unsafe fn error(s: &str) {
+    MessageBoxW(
+        null_mut(),
+        wide(s).as_ptr(),
+        w!("FloatLyrics"),
+        MB_ICONWARNING,
+    );
+}
+impl Settings {
+    fn load() -> Self {
+        let mut s: Self = fs::read(net::dir().join("settings.json"))
+            .ok()
+            .and_then(|v| serde_json::from_slice(&v).ok())
+            .unwrap_or_default();
+        s.size = s.size.clamp(14, 60);
+        s.width = s.width.clamp(380, 1550);
+        s.opacity = s.opacity.clamp(0, 100);
+        s.lines = s.lines.clamp(1, 3);
+        s.font = s.font.min(2);
+        s.color = s.color.min(3);
+        s.source = s.source.min(2);
+        s.offset = s.offset.clamp(-10000, 10000);
+        s
+    }
+    fn store(&self) {
+        if let Ok(v) = serde_json::to_vec_pretty(self) {
+            let _ = fs::write(net::dir().join("settings.json"), v);
+        }
+    }
+}
+unsafe fn startup(toggle: bool) -> bool {
+    let key = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
+    let name = w!("FloatLyrics");
+    let exists = RegGetValueW(
+        HKEY_CURRENT_USER,
+        key,
+        name,
+        RRF_RT_REG_SZ,
+        null_mut(),
+        null_mut(),
+        null_mut(),
+    ) == 0;
+    if toggle {
+        let mut h = null_mut();
+        if RegCreateKeyExW(
+            HKEY_CURRENT_USER,
+            key,
+            0,
+            null(),
+            0,
+            KEY_SET_VALUE,
+            null(),
+            &mut h,
+            null_mut(),
+        ) != 0
+        {
+            error("無法修改登入啟動設定");
+            return exists;
+        }
+        let result = if exists {
+            RegDeleteValueW(h, name)
+        } else if let Ok(exe) = std::env::current_exe() {
+            let path = wide(&format!("\"{}\"", exe.display()));
+            RegSetValueExW(
+                h,
+                name,
+                0,
+                REG_SZ,
+                path.as_ptr().cast(),
+                (path.len() * 2) as u32,
+            )
+        } else {
+            1
+        };
+        RegCloseKey(h);
+        if result != 0 {
+            error("無法修改登入啟動設定");
+        }
+    }
+    exists
+}
+unsafe fn item(m: HMENU, id: usize, label: &str, on: bool) {
+    AppendMenuW(
+        m,
+        MF_STRING | if on { MF_CHECKED } else { 0 },
+        id,
+        wide(label).as_ptr(),
+    );
+}
+unsafe fn sub(m: HMENU, label: &str) -> HMENU {
+    let sm = CreatePopupMenu();
+    AppendMenuW(m, MF_POPUP, sm as usize, wide(label).as_ptr());
+    sm
+}
+unsafe fn menu(h: HWND, s: &Settings, pass: bool) -> usize {
+    let m = CreatePopupMenu();
+    let mut pt = zeroed();
+    GetCursorPos(&mut pt);
+    item(
+        m,
+        if IsWindowVisible(h) == 0 { SHOW } else { HIDE },
+        if IsWindowVisible(h) == 0 {
+            "顯示歌詞"
+        } else {
+            "隱藏到系統匣"
+        },
+        false,
+    );
+    item(m, PIN, "永遠置頂", s.pin);
+    item(m, CLEAN, "只顯示歌詞", s.clean);
+    item(m, PASS, "滑鼠穿透\tCtrl+Alt+L", pass);
+    let alpha = sub(m, &format!("背景不透明度　{}%", s.opacity));
+    for i in 0..=20 {
+        item(
+            alpha,
+            100 + i,
+            &format!("{}%", i * 5),
+            s.opacity == i as i32 * 5,
+        )
+    }
+    let layout = sub(m, "歌詞行數與寬度");
+    for (i, v) in ["單行", "雙行", "三行"].iter().enumerate() {
+        item(layout, 130 + i, v, s.lines == 1 + i as i32)
+    }
+    for (i, v) in [420, 600, 800, 1000, 1280].iter().enumerate() {
+        item(layout, 140 + i, &format!("寬度　{v}"), s.width == *v)
+    }
+    let font = sub(m, "字體與顏色");
+    for (i, v) in ["Segoe UI", "微軟正黑體", "游ゴシック"].iter().enumerate() {
+        item(font, 150 + i, v, s.font == i as u8)
+    }
+    item(font, BOLD, "粗體", s.bold);
+    item(font, SHADOW, "文字陰影", s.shadow);
+    for (i, v) in ["薄荷綠", "暖白", "琥珀黃", "天空藍"].iter().enumerate() {
+        item(font, 160 + i, v, s.color == i as u8)
+    }
+    let sizes = sub(font, "文字大小");
+    for i in [16, 20, 24, 28, 32, 36, 42, 48, 56] {
+        item(sizes, 200 + i, &i.to_string(), s.size == i as i32)
+    }
+    let src = sub(m, "媒體來源");
+    for (i, v) in ["Windows 目前的播放器", "Chrome", "Microsoft Edge"]
+        .iter()
+        .enumerate()
+    {
+        item(src, 170 + i, v, s.source == i as u8)
+    }
+    item(src, REFRESH, "重新偵測", false);
+    item(m, LAUNCH, "開啟 YouTube Music", false);
+    let lyrics = sub(m, "歌詞與同步");
+    item(lyrics, RETRY, "重新查詢歌詞", false);
+    item(lyrics, EARLY, "提前 0.25 秒", false);
+    item(lyrics, LATE, "延後 0.25 秒", false);
+    item(
+        lyrics,
+        ZERO,
+        &format!("重設時間差（目前 {:+.2} 秒）", s.offset as f64 / 1000.),
+        false,
+    );
+    item(lyrics, CLEAR, "清除歌詞快取", false);
+    item(m, AUTO, "登入 Windows 時啟動", startup(false));
+    item(m, RESET, "移回主螢幕並解除穿透", false);
+    item(m, QUIT, "結束 FloatLyrics", false);
+    SetForegroundWindow(h);
+    let result = TrackPopupMenu(m, TPM_RETURNCMD | TPM_RIGHTBUTTON, pt.x, pt.y, 0, h, null());
+    PostMessageW(h, WM_NULL, 0, 0);
+    DestroyMenu(m);
+    result as usize
+}
+unsafe extern "system" fn proc(h: HWND, msg: u32, w: usize, l: isize) -> isize {
+    if msg >= 0xC000 && msg == RegisterWindowMessageW(w!("TaskbarCreated")) {
+        PostMessageW(h, ACTION, TRAY_ADD, 0);
+        return 0;
+    }
+    let action = match msg {
+        WM_RBUTTONUP => MENU,
+        WM_LBUTTONDOWN => CLICK,
+        WM_MOUSEWHEEL => {
+            PostMessageW(h, ACTION, WHEEL, w as isize);
+            return 0;
+        }
+        WM_HOTKEY => PASS,
+        WM_EXITSIZEMOVE => SAVE,
+        WM_DISPLAYCHANGE => RESET,
+        WM_DPICHANGED => {
+            let r = &*(l as *const RECT);
+            SetWindowPos(
+                h,
+                null_mut(),
+                r.left,
+                r.top,
+                0,
+                0,
+                SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE,
+            );
+            SAVE
+        }
+        WM_CLOSE => QUIT,
+        WM_DESTROY => {
+            PostQuitMessage(0);
+            return 0;
+        }
+        WM_KEYDOWN => match w as u16 {
+            VK_SPACE => PLAY,
+            VK_ESCAPE => HIDE,
+            VK_RIGHT => NEXT,
+            VK_LEFT => PREV,
+            _ => return DefWindowProcW(h, msg, w, l),
+        },
+        TRAY => match l as u32 {
+            WM_LBUTTONUP => SHOW,
+            WM_RBUTTONUP => MENU,
+            _ => return 0,
+        },
+        _ => return DefWindowProcW(h, msg, w, l),
+    };
+    PostMessageW(h, ACTION, action, l);
+    0
+}
+unsafe fn tray(h: HWND, op: u32) -> bool {
+    let mut data: NOTIFYICONDATAW = zeroed();
+    data.cbSize = size_of::<NOTIFYICONDATAW>() as u32;
+    data.hWnd = h;
+    data.uID = 1;
+    data.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
+    data.uCallbackMessage = TRAY;
+    let tip = wide("FloatLyrics · 右鍵開啟設定");
+    data.szTip[..tip.len()].copy_from_slice(&tip);
+    let mut pixels = [0u32; 32 * 32];
+    for y in 0..32i32 {
+        for x in 0..32i32 {
+            let d = (x * 2 - 31).pow(2) + (y * 2 - 31).pow(2);
+            if d <= 940 {
+                pixels[(y * 32 + x) as usize] = if (6..26).contains(&x)
+                    && (x - 6) % 4 < 3
+                    && (y - 16).abs() < [4, 8, 6, 10, 5][((x - 6) / 4) as usize]
+                {
+                    0xffb3f3d5
+                } else {
+                    0xff193b34
+                };
+            }
+        }
+    }
+    data.hIcon = CreateIcon(
+        GetModuleHandleW(null()),
+        32,
+        32,
+        1,
+        32,
+        [0u8; 128].as_ptr(),
+        pixels.as_ptr().cast(),
+    );
+    let ok = Shell_NotifyIconW(op, &data) != 0;
+    DestroyIcon(data.hIcon);
+    ok
+}
+enum Event {
+    Media(Option<Track>),
+    Lyrics(u64, Result<Lines, &'static str>),
+}
+unsafe fn place(h: HWND, s: &Settings, pass: bool, move_it: bool) {
+    let mut style = GetWindowLongW(h, GWL_EXSTYLE) as u32;
+    if pass {
+        style |= WS_EX_TRANSPARENT
+    } else {
+        style &= !WS_EX_TRANSPARENT
+    }
+    SetWindowLongW(h, GWL_EXSTYLE, style as i32);
+    let (mut x, mut y) = s.pos.unwrap_or((-10000, -10000));
+    if MonitorFromPoint(POINT { x, y }, MONITOR_DEFAULTTONULL).is_null() {
+        let mut work: RECT = zeroed();
+        SystemParametersInfoW(SPI_GETWORKAREA, 0, (&mut work as *mut RECT).cast(), 0);
+        let (w, h) = dimensions(s);
+        let scale = GetDpiForSystem() as f32 / 96.;
+        x = (work.right - (w as f32 * scale) as i32) / 2;
+        y = work.bottom - (h as f32 * scale) as i32 - 48;
+        x = x.max(work.left);
+        y = y.max(work.top);
+    }
+    SetWindowPos(
+        h,
+        if s.pin { HWND_TOPMOST } else { HWND_NOTOPMOST },
+        x,
+        y,
+        0,
+        0,
+        SWP_NOACTIVATE | SWP_NOSIZE | if move_it { 0 } else { SWP_NOMOVE },
+    );
+}
+unsafe fn hit(h: HWND, s: &Settings, l: isize) -> usize {
+    if !s.clean {
+        let scale = GetDpiForWindow(h) as f32 / 96.;
+        let x = ((l as i16) as f32 / scale) as i32;
+        let y = (((l >> 16) as i16) as f32 / scale) as i32;
+        let (width, height) = dimensions(s);
+        if y < 43 {
+            match width - x {
+                0..=40 => return HIDE,
+                41..=75 => return MENU,
+                76..=110 => return PIN,
+                _ => {}
+            }
+        }
+        if y > height - 44 {
+            match x - width / 2 {
+                -68..=-25 => return PREV,
+                -24..=24 => return PLAY,
+                25..=68 => return NEXT,
+                _ => {}
+            }
+            if x > width - 90 {
+                return MENU;
+            }
+        }
+    }
+    ReleaseCapture();
+    let mut p: POINT = zeroed();
+    GetCursorPos(&mut p);
+    SendMessageW(
+        h,
+        WM_NCLBUTTONDOWN,
+        HTCAPTION as usize,
+        ((p.x as u16 as u32) | ((p.y as u16 as u32) << 16)) as isize,
+    );
+    PostMessageW(h, UPDATE, 0, 0);
+    0
+}
+pub unsafe fn run() {
+    let smoke = std::env::args().any(|a| a == "--smoke-test");
+    if !smoke {
+        let mutex = CreateMutexW(null(), 0, w!("Local\\FloatLyricsWindows_v1"));
+        if !mutex.is_null() && GetLastError() == ERROR_ALREADY_EXISTS {
+            let old = FindWindowW(w!("FloatLyricsOverlay"), null());
+            if !old.is_null() {
+                PostMessageW(old, ACTION, SHOW, 0);
+            }
+            return;
+        }
+    }
+    SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+    if CoInitializeEx(None, COINIT_APARTMENTTHREADED).is_err() {
+        std::process::exit(2)
+    }
+    let instance = GetModuleHandleW(null());
+    let mut wc: WNDCLASSW = zeroed();
+    wc.hInstance = instance;
+    wc.lpfnWndProc = Some(proc);
+    wc.lpszClassName = w!("FloatLyricsOverlay");
+    wc.hCursor = LoadCursorW(null_mut(), IDC_ARROW);
+    RegisterClassW(&wc);
+    let h = CreateWindowExW(
+        WS_EX_TOOLWINDOW | WS_EX_LAYERED,
+        wc.lpszClassName,
+        w!("FloatLyrics"),
+        WS_POPUP,
+        0,
+        0,
+        600,
+        200,
+        null_mut(),
+        null_mut(),
+        instance,
+        null(),
+    );
+    if h.is_null() {
+        if !smoke {
+            error("無法建立歌詞視窗")
+        }
+        std::process::exit(3)
+    }
+    let Ok(renderer) = Renderer::new() else {
+        if !smoke {
+            error("無法初始化 Direct2D 或 DirectWrite")
+        }
+        std::process::exit(4)
+    };
+    let mut s = if smoke {
+        Settings::default()
+    } else {
+        Settings::load()
+    };
+    let mut pass = false;
+    let mut state = State::default();
+    place(h, &s, false, true);
+    let mut last = state.frame(&s).0;
+    if let Err(e) = renderer.paint(h, &s, &last, GetDpiForWindow(h)) {
+        if !smoke {
+            error(&format!("無法顯示歌詞\n{e}"))
+        }
+        std::process::exit(5)
+    }
+    ShowWindow(h, SW_SHOWNOACTIVATE);
+    if smoke {
+        for a in [0, 65, 100] {
+            s.opacity = a;
+            s.pin = a == 65;
+            place(h, &s, a == 0, false);
+            if renderer.paint(h, &s, &last, 96).is_err()
+                || IsWindowVisible(h) == 0
+                || ((GetWindowLongW(h, GWL_EXSTYLE) as u32 & WS_EX_TOPMOST != 0) != s.pin)
+            {
+                std::process::exit(6)
+            }
+        }
+        DestroyWindow(h);
+        return;
+    }
+    let mut tray_ok = tray(h, NIM_ADD);
+    let taskbar = RegisterWindowMessageW(w!("TaskbarCreated"));
+    let hotkey = RegisterHotKey(h, 1, MOD_CONTROL | MOD_ALT | MOD_NOREPEAT, 0x4c) != 0;
+    let (tx, rx) = channel();
+    let (jobs, requests) = channel::<(u64, Song, bool)>();
+    let (out, events) = channel();
+    let address = h as usize;
+    let update = move |event| {
+        if out.send(event).is_ok() {
+            PostMessageW(address as HWND, UPDATE, 0, 0);
+        }
+    };
+    let music = update.clone();
+    let mt = tx.clone();
+    let src = s.source;
+    thread::spawn(move || media::listen(mt, rx, src, |t| music(Event::Media(t))));
+    thread::spawn(move || {
+        while let Ok(job) = requests.recv() {
+            let (id, song, fresh) = requests.try_iter().last().unwrap_or(job);
+            update(Event::Lyrics(id, net::fetch(&song, fresh)));
+        }
+    });
+    let mut msg: MSG = zeroed();
+    while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
+        let mut force = false;
+        if msg.message == UPDATE {
+            for event in events.try_iter() {
+                match event {
+                    Event::Media(t) => state.load(t, &jobs, false),
+                    Event::Lyrics(id, result) => state.accept(id, result),
+                }
+            }
+        } else if msg.message == WM_TIMER && msg.wParam == 1 {
+        } else if msg.message == ACTION || msg.message == taskbar {
+            let mut a = if msg.message == taskbar {
+                TRAY_ADD
+            } else {
+                msg.wParam
+            };
+            if a == CLICK {
+                a = hit(h, &s, msg.lParam)
+            }
+            if a == MENU {
+                a = menu(h, &s, pass);
+                PostMessageW(h, UPDATE, 0, 0);
+            }
+            if a == 0 {
+                continue;
+            }
+            let mut move_it = false;
+            match a {
+                PIN => s.pin = !s.pin,
+                CLEAN => s.clean = !s.clean,
+                PASS => {
+                    if tray_ok || hotkey || pass {
+                        pass = !pass
+                    } else {
+                        error("系統匣和快捷鍵無法使用，暫時無法開啟穿透")
+                    }
+                }
+                HIDE => {
+                    if tray_ok {
+                        ShowWindow(h, SW_HIDE);
+                    } else {
+                        error("無法存取系統匣")
+                    }
+                }
+                SHOW => {
+                    ShowWindow(h, SW_SHOWNOACTIVATE);
+                }
+                PLAY | PREV | NEXT => {
+                    let _ = tx.send(if a == PLAY {
+                        Cmd::Play
+                    } else if a == PREV {
+                        Cmd::Prev
+                    } else {
+                        Cmd::Next
+                    });
+                }
+                QUIT => break,
+                RETRY => state.load(state.track.clone(), &jobs, true),
+                SAVE => {
+                    let mut r = zeroed();
+                    GetWindowRect(h, &mut r);
+                    s.pos = Some((r.left, r.top));
+                }
+                RESET => {
+                    s.pos = None;
+                    pass = false;
+                    move_it = true;
+                    ShowWindow(h, SW_SHOWNOACTIVATE);
+                }
+                AUTO => {
+                    startup(true);
+                }
+                REFRESH => {
+                    let _ = tx.send(Cmd::Refresh);
+                }
+                BOLD => s.bold = !s.bold,
+                SHADOW => s.shadow = !s.shadow,
+                LAUNCH => {
+                    ShellExecuteW(
+                        h,
+                        w!("open"),
+                        w!("https://music.youtube.com/"),
+                        null(),
+                        null(),
+                        SW_SHOWNORMAL,
+                    );
+                }
+                TRAY_ADD => {
+                    tray_ok = tray(h, NIM_ADD);
+                    if !tray_ok {
+                        pass = false;
+                        ShowWindow(h, SW_SHOWNOACTIVATE);
+                    }
+                }
+                CLEAR => {
+                    let _ = fs::remove_dir_all(net::dir().join("cache"));
+                }
+                EARLY => s.offset = (s.offset + 250).min(10000),
+                LATE => s.offset = (s.offset - 250).max(-10000),
+                ZERO => s.offset = 0,
+                WHEEL => {
+                    let n = if (msg.lParam >> 16) as i16 > 0 { 1 } else { -1 };
+                    if msg.lParam & 8 != 0 {
+                        s.size = (s.size + n * 2).clamp(14, 60)
+                    } else if !state.lines.rows.is_empty()
+                        && (!state.lines.sync || !state.track.as_ref().is_some_and(|t| t.timed))
+                        && msg.lParam & 4 == 0
+                    {
+                        state.manual = (state.manual - n as isize)
+                            .clamp(0, state.lines.rows.len() as isize - 1)
+                    } else {
+                        s.opacity = (s.opacity + 5 * n).clamp(0, 100)
+                    }
+                }
+                100..=120 => s.opacity = (a as i32 - 100) * 5,
+                130..=132 => s.lines = a as i32 - 129,
+                140..=144 => s.width = [420, 600, 800, 1000, 1280][a - 140],
+                150..=152 => s.font = (a - 150) as u8,
+                160..=163 => s.color = (a - 160) as u8,
+                170..=172 => {
+                    s.source = (a - 170) as u8;
+                    state.load(None, &jobs, false);
+                    let _ = tx.send(Cmd::Source(s.source));
+                }
+                216..=256 => s.size = a as i32 - 200,
+                _ => continue,
+            }
+            place(h, &s, pass, move_it);
+            force = true;
+            if !matches!(
+                a,
+                PLAY | PREV | NEXT | TRAY_ADD | SHOW | HIDE | PASS | REFRESH | LAUNCH | RETRY
+            ) {
+                s.store();
+            }
+        } else {
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+            continue;
+        }
+        KillTimer(h, 1);
+        if IsWindowVisible(h) != 0 {
+            let (f, delay) = state.frame(&s);
+            if (force || f != last) && renderer.paint(h, &s, &f, GetDpiForWindow(h)).is_ok() {
+                last = f
+            }
+            if let Some(ms) = delay {
+                SetTimer(h, 1, ms, None);
+            }
+        }
+    }
+    tray(h, NIM_DELETE);
+    UnregisterHotKey(h, 1);
+    DestroyWindow(h);
+}
