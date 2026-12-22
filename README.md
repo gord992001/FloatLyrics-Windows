@@ -1,6 +1,15 @@
-# FloatLyrics Windows 0.3.0
+# FloatLyrics Windows 0.4.0
 
 適用於 Windows 10 1809 以上與 Windows 11 x64。解壓縮後直接執行 FloatLyrics.exe。這是未簽章測試版，請先確認下載來源。
+
+## 在獨立視窗登入 YouTube Music
+
+從系統匣結束舊版，解壓縮後執行新版。按歌詞視窗左上角「播放器 ↗」即可開啟音樂首頁。第一次升級會採用「自動」，依序嘗試電腦已安裝的 Chrome 和 Edge。沒有偵測到支援的瀏覽器時，可改用系統預設瀏覽器。
+
+- 在歌詞視窗或系統匣按右鍵，選「播放器模式」即可指定 Chrome、Edge 或內建 WebView2。選擇後會立即開啟，並記住選擇。勾選「啟動時開啟播放器」可自動開啟。
+- 獨立視窗由 Chrome 或 Edge 管理，沿用該瀏覽器選定的設定檔。如果有多個設定檔，請核對登入的帳號。WebView2 的登入狀態與播放佇列不會轉移。FloatLyrics 不接收帳密、不讀取瀏覽器 Cookie。
+- 若已開啟音樂視窗，可從工作列切換回去。重複按「播放器」可能再開一個視窗。關閉 FloatLyrics 不會關閉外部瀏覽器視窗，換播放器前請先暫停舊視窗。
+- 在獨立視窗播放時，程式透過 Windows 媒體控制接收歌名與進度，優先選用剛開啟的瀏覽器。瀏覽器沒有提供時間或跳轉能力時，進度條可能停用。遇到其他影片搶走歌詞時，先暫停其他音訊，或從「媒體來源」指定瀏覽器。
 
 ## 視窗縮放與播放進度
 
@@ -11,18 +20,18 @@
 
 ## 內建 YouTube Music
 
-先從系統匣結束舊版，再執行新版。設定與歌詞快取沿用舊版。按左上方「播放器 ↗」或右鍵選「內建 YouTube Music 播放器」，即可在獨立的 WebView2 視窗使用官方音樂網站。可搜尋歌曲、控制播放或點網頁的登入按鈕。從播放器選單可回首頁、上一頁、下一頁、重新整理、顯示歌詞。若希望每次執行都載入播放器，請勾選「啟動時開啟內建播放器」。
+右鍵選「播放器模式」→「內建 WebView2」，即可使用內嵌視窗。播放器上方選單可回音樂首頁、上一頁、下一頁、重新整理、顯示歌詞或改用 Chrome / Edge。
 
 - 最小化可保留播放器，按 X 會結束內建播放並回到 Windows 媒體偵測。內建播放器開著時，懸浮歌詞優先跟隨它。想蓋在播放器上方，請啟用「永遠置頂」。
 - 內建模式需要 [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)。網頁會啟用額外程序並增加記憶體占用。只用歌詞時可以保持播放器關閉。
-- [Google 可能限制內嵌登入](https://support.google.com/accounts/answer/7675428?hl=zh-Hant)。如果遇到「這個瀏覽器或應用程式可能不安全」，請按播放器上方「改用預設瀏覽器」。這會關閉內建視窗，在系統瀏覽器開啟音樂首頁並切回 Windows 媒體偵測。請在瀏覽器登入及播放，登入狀態、播放佇列不會跨模式轉移。
+- [Google 可能限制內嵌登入](https://support.google.com/accounts/answer/7675428?hl=zh-Hant)。如果遇到「這個瀏覽器或應用程式可能不安全」，請按播放器上方「改用 Chrome / Edge」。這會關閉內建視窗，切回自動選擇獨立視窗模式。請在瀏覽器登入及播放，登入狀態、播放佇列不會跨模式轉移。
 - 內建模式使用獨立 WebView2 設定檔，登入狀態由 WebView2 管理。共用電腦請記得登出。如需重設，結束程式後只刪除 %LOCALAPPDATA%\FloatLyrics\PlayerProfile。清除歌詞快取不會登出。
 - 程式只在 music.youtube.com 的主頁面讀取播放資訊及控制播放，不會讀取 Google 密碼或匯出 Cookie。音樂網站改版後可能影響歌名和上一首、下一首控制，屆時仍可用網頁原本的控制項。
 
 ## 使用外部瀏覽器
 
 1. 在 Chrome 或 Edge 開啟 https://music.youtube.com/ 並播放音樂。首次測試請先暫停其他影音分頁。
-2. 開啟 FloatLyrics，確認上方顯示的歌名。預設跟隨 Windows 目前的媒體工作階段。若抓錯播放器，請右鍵選「媒體來源」，選擇 Chrome 或 Edge。瀏覽器沒有提供網站網址時，無法區分同一瀏覽器的音樂與一般影片。
+2. 開啟 FloatLyrics，確認上方顯示的歌名。預設跟隨 Windows 目前的媒體工作階段。若抓錯播放器，請右鍵選「媒體來源」，選擇「只跟隨 Chrome」或「只跟隨 Microsoft Edge」。瀏覽器沒有提供網站網址時，無法區分同一瀏覽器的音樂與一般影片。
 3. 拖曳視窗移動。右上角圖釘切換置頂，三點按鈕或右鍵開啟設定，減號隱藏到系統匣。左鍵點一下系統匣的綠色音波圖案即可再顯示，右鍵能調整選項或結束。
 4. 背景預設 65%，字級 24，預設不置頂。可選單行、雙行、三行、純歌詞、視窗寬度、字體、字色、陰影和粗體。背景設成 0% 後，請在文字上按右鍵或用系統匣選單。
 
@@ -58,7 +67,7 @@ cargo build --locked --release
 Start-Process .\target\release\floatlyrics.exe -ArgumentList '--smoke-test' -PassThru -Wait | Select-Object ExitCode
 ```
 
-另以 --player-test 參數測試內建 WebView2 視窗。測試頁面在本機建立 4 秒無聲 WAV，驗證媒體資訊傳回 Rust 並跳至第 2 秒，全程未登入 Google。視窗測試的正常結束碼為 0。它會建立透明視窗並切換三種背景不透明度與置頂，不連線播放器。GitHub Actions 在 main 推送和 PR 時建置。推送 v 開頭的版本標籤，或在 main 推送提交訊息恰為 Release vX.Y.Z 的版本提交後，會自動發行通過建置的 ZIP。每次建置另在 Windows 執行器量測無播放器時的閒置占用，結果記在 Actions 摘要。
+另以 --player-test 參數測試內建 WebView2 視窗。測試頁面在本機建立 4 秒無聲 WAV，驗證媒體資訊傳回 Rust 並跳至第 2 秒，全程未登入 Google。Windows CI 另以獨立的暫存設定檔測試 Chrome 和 Edge，開啟本機 HTML 並確認視窗標題。這項測試不驗證 Google 帳號登入。視窗測試的正常結束碼為 0。它會建立透明視窗並切換三種背景不透明度與置頂，不連線播放器。GitHub Actions 在 main 推送和 PR 時建置。推送 v 開頭的版本標籤，或在 main 推送提交訊息恰為 Release vX.Y.Z 的版本提交後，會自動發行通過建置的 ZIP。每次建置另在 Windows 執行器量測無播放器時的閒置占用，結果記在 Actions 摘要。
 
 選用的實際資料測試需將 LRCLIB 搜尋 Coldplay 的 Yellow 所得 JSON 檔案路徑指定給環境變數 LRCLIB_FIXTURE，再執行 `cargo test response_fixture -- --ignored`。資料檔不隨程式散布。
 

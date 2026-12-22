@@ -113,7 +113,7 @@ unsafe fn create_window() -> HWND {
         (REFRESH, w!("重新整理")),
         (HOME, w!("音樂首頁")),
         (OVERLAY, w!("顯示歌詞")),
-        (EXTERNAL, w!("改用預設瀏覽器")),
+        (EXTERNAL, w!("改用 Chrome / Edge")),
     ] {
         AppendMenuW(m, MF_STRING, id, label);
     }
@@ -197,6 +197,7 @@ unsafe fn attach(
                 let url = CoTaskMemPWSTR::from(p).to_string();
                 if !bridge::allowed(&url) && !smoke {
                     a.SetCancel(true)?;
+                    SetWindowTextW(h, w!("這個轉址未受支援，請選「改用 Chrome / Edge」"));
                     return Ok(());
                 }
                 let host = url.split('/').nth(2).unwrap_or("FloatLyrics");
@@ -215,7 +216,7 @@ unsafe fn attach(
                     let mut ok = Default::default();
                     a.IsSuccess(&mut ok).is_ok() && ok.as_bool()
                 }) {
-                    SetWindowTextW(h, w!("載入失敗，請重新整理或改用預設瀏覽器"));
+                    SetWindowTextW(h, w!("載入失敗，請重新整理或改用 Chrome / Edge"));
                     return Ok(());
                 }
                 let url = source(&v)?;
@@ -276,14 +277,18 @@ unsafe fn attach(
         &mut tok,
     )?;
     view.add_NewWindowRequested(
-        &NewWindowRequestedEventHandler::create(Box::new(move |sender, args| {
-            if let (Some(v), Some(a)) = (sender, args) {
-                a.SetHandled(true)?;
+        &NewWindowRequestedEventHandler::create(Box::new(move |_, args| {
+            if let Some(a) = args {
                 let mut p = PWSTR::null();
                 a.Uri(&mut p)?;
                 let url = CoTaskMemPWSTR::from(p).to_string();
-                if bridge::allowed(&url) {
-                    v.Navigate(&HSTRING::from(url))?;
+                let mut user = Default::default();
+                let gesture = a.IsUserInitiated(&mut user).is_ok() && user.as_bool();
+                if bridge::popup_allowed(&url, gesture) {
+                    a.SetHandled(false)?;
+                } else {
+                    a.SetHandled(true)?;
+                    SetWindowTextW(h, w!("此彈出視窗未受支援，請選「改用 Chrome / Edge」"));
                 }
             }
             Ok(())

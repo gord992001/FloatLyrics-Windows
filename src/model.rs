@@ -5,6 +5,7 @@ use std::sync::mpsc::Sender;
 #[serde(default)]
 pub struct Settings {
     pub open_start: bool,
+    pub player_mode: crate::app_window::Mode,
     pub width: i32,
     pub height: i32,
     pub clean_height: i32,
@@ -25,6 +26,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             open_start: false,
+            player_mode: crate::app_window::Mode::Auto,
             width: 600,
             height: 0,
             clean_height: 0,

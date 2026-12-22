@@ -10,7 +10,8 @@ pub fn allowed(url: &str) -> bool {
     let Some(rest) = url.strip_prefix("https://") else {
         return false;
     };
-    let host = rest.split('/').next().unwrap_or("");
+    let host = rest.split(['/', '?', '#']).next().unwrap_or("");
+    let host = host.strip_suffix(":443").unwrap_or(host);
     matches!(
         host,
         "music.youtube.com"
@@ -23,7 +24,17 @@ pub fn allowed(url: &str) -> bool {
             | "myaccount.google.com"
             | "www.google.com"
             | "gds.google.com"
+            | "accounts.google.com.tw"
+            | "signin.google.com"
+            | "consent.google.com.tw"
+            | "myaccount.google.com.tw"
+            | "accountchooser.google.com"
+            | "www.google.com.tw"
     )
+}
+// WebView2 owns the new window and maintains the opener relationship.
+pub fn popup_allowed(url: &str, user_initiated: bool) -> bool {
+    allowed(url) || (user_initiated && (url == "about:blank" || url.is_empty()))
 }
 #[derive(Deserialize)]
 struct Snapshot {
@@ -88,6 +99,23 @@ mod tests {
         }
         assert!(allowed("https://accounts.google.com/signin"));
         assert!(decode("https://accounts.google.com/signin", SAMPLE).is_none())
+    }
+    #[test]
+    fn redirect_and_popup() {
+        assert!(allowed("https://accounts.google.com.tw:443/signin"));
+        assert!(allowed("https://accounts.google.com?continue=xyz"));
+        assert!(popup_allowed("https://accounts.google.com/signin", true));
+        assert!(popup_allowed("about:blank", true));
+        assert!(!popup_allowed("about:blank", false));
+        for u in [
+            "https://accounts.google.com.evil.test/",
+            "https://accounts.google.com@non-google.test/",
+            "https://accounts.google.com:444/",
+            "javascript:alert(1)",
+            "http://accounts.google.com/",
+        ] {
+            assert!(!popup_allowed(u, true))
+        }
     }
     #[test]
     fn paused_snapshot() {

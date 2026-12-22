@@ -60,7 +60,7 @@ fn pick(m: &Manager, source: u8) -> Option<Session> {
             .unwrap_or_default()
             .to_string()
             .to_lowercase();
-        if !id.contains(if source == 1 { "chrome" } else { "msedge" }) {
+        if !crate::app_window::matches_source(&id, source) {
             continue;
         }
         let score = 2
@@ -72,7 +72,18 @@ fn pick(m: &Manager, source: u8) -> Option<Session> {
             high = score
         }
     }
-    best
+    if source >= 3 {
+        if high < 2
+            && current.as_ref().is_some_and(|s| {
+                s.GetPlaybackInfo().and_then(|p| p.PlaybackStatus()).ok() == Some(Status::Playing)
+            })
+        {
+            return current;
+        }
+        best.or(current)
+    } else {
+        best
+    }
 }
 fn track(s: &Session) -> Result<Track> {
     let p = s.TryGetMediaPropertiesAsync()?.get()?;

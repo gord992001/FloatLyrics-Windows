@@ -1,5 +1,6 @@
 use crate::layout::*;
 use crate::{
+    app_window::{self, Mode},
     lyrics::{Lines, Song},
     media::{self, Cmd},
     model::*,
@@ -165,9 +166,13 @@ unsafe fn menu(h: HWND, s: &Settings, pass: bool) -> usize {
         },
         false,
     );
-    item(m, LAUNCH, "內建 YouTube Music 播放器", false);
+    item(m, LAUNCH, "開啟 YouTube Music", false);
+    let modes = sub(m, "播放器模式");
+    for (index, mode) in Mode::ALL.into_iter().enumerate() {
+        item(modes, 180 + index, mode.label(), mode == s.player_mode);
+    }
     item(m, BROWSER, "用預設瀏覽器開啟", false);
-    item(m, OPEN_START, "啟動時開啟內建播放器", s.open_start);
+    item(m, OPEN_START, "啟動時開啟播放器", s.open_start);
     AppendMenuW(m, MF_SEPARATOR, 0, null());
     item(m, PIN, "永遠置頂", s.pin);
     item(m, CLEAN, "只顯示歌詞", s.clean);
@@ -203,7 +208,7 @@ unsafe fn menu(h: HWND, s: &Settings, pass: bool) -> usize {
         item(sizes, 200 + i, &i.to_string(), s.size == i as i32)
     }
     let src = sub(m, "媒體來源");
-    for (i, v) in ["Windows 目前的播放器", "Chrome", "Microsoft Edge"]
+    for (i, v) in ["自動跟隨播放器", "只跟隨 Chrome", "只跟隨 Microsoft Edge"]
         .iter()
         .enumerate()
     {
@@ -558,6 +563,7 @@ pub unsafe fn run() {
     let player_notify = update.clone();
     let mut embedded: HWND = null_mut();
     let mut starting = false;
+    let mut preferred = 0;
     if s.open_start {
         PostMessageW(h, ACTION, LAUNCH, 0);
     }
@@ -674,11 +680,13 @@ pub unsafe fn run() {
                 match event {
                     Event::Media(t) => if embedded.is_null(){state.load(t,&jobs,false)},
                     Event::Player(notice)=> match notice{
-                       Notice::Ready(handle)=>{starting=false;embedded=handle as HWND;state.load(None,&jobs,false);}
+                       Notice::Ready(handle)=>{starting=false;embedded=handle as HWND;state.load(None,&jobs,false);
+                            if s.player_mode!=Mode::WebView{PostMessageW(embedded,WM_CLOSE,0,0);}
+                       }
                        Notice::Music(track)=>state.load(track,&jobs,false),
-                       Notice::External=>{PostMessageW(h,ACTION,BROWSER,0);},
+                       Notice::External=>{PostMessageW(h,ACTION,180,0);},
                        Notice::Overlay=>{PostMessageW(h,ACTION,SHOW,0);},
-                       Notice::Failure=>{if MessageBoxW(h,w!("內建播放器無法啟動，請確認已安裝 Microsoft Edge WebView2 Runtime。要改用預設瀏覽器嗎？"),w!("FloatLyrics"),MB_ICONWARNING|MB_YESNO)==IDYES{PostMessageW(h,ACTION,BROWSER,0);}},
+                       Notice::Failure=>{if MessageBoxW(h,w!("內建播放器無法啟動，請確認已安裝 Microsoft Edge WebView2 Runtime。要改用 Chrome 或 Edge 獨立視窗嗎？"),w!("FloatLyrics"),MB_ICONWARNING|MB_YESNO)==IDYES{PostMessageW(h,ACTION,180,0);}},
                        Notice::Closed=>{starting=false;embedded=null_mut();state.load(None,&jobs,false);let _=tx.send(Cmd::Refresh);}
                     },
                     Event::Lyrics(id, result) => state.accept(id, result),
@@ -695,6 +703,11 @@ pub unsafe fn run() {
             if a == MENU {
                 a = menu(h, &s, pass);
                 PostMessageW(h, UPDATE, 0, 0);
+            }
+            if (180..184).contains(&a) {
+                s.player_mode = Mode::ALL[a - 180];
+                s.store();
+                a = LAUNCH;
             }
             if a == 0 {
                 continue;
@@ -769,6 +782,32 @@ pub unsafe fn run() {
                 BOLD => s.bold = !s.bold,
                 SHADOW => s.shadow = !s.shadow,
                 OPEN_START => s.open_start = !s.open_start,
+                LAUNCH if s.player_mode != Mode::WebView => {
+                    if let Some(browser) = app_window::launch(s.player_mode) {
+                        if !embedded.is_null() {
+                            PostMessageW(embedded, WM_CLOSE, 0, 0);
+                        }
+                        preferred = browser.preferred_source();
+                        if s.source != 0 && s.source != preferred - 2 {
+                            s.source = 0;
+                            s.store();
+                        }
+                        state.load(None, &jobs, false);
+                        let _ = tx.send(Cmd::Source(if s.source == 0 {
+                            preferred
+                        } else {
+                            s.source
+                        }));
+                    } else if MessageBoxW(
+                        h,
+                        w!("找不到所選瀏覽器或無法啟動，是否改用預設瀏覽器開啟 YouTube Music？"),
+                        w!("FloatLyrics"),
+                        MB_YESNO | MB_ICONWARNING,
+                    ) == IDYES
+                    {
+                        PostMessageW(h, ACTION, BROWSER, 0);
+                    }
+                }
                 LAUNCH => {
                     if !embedded.is_null() {
                         if IsIconic(embedded) != 0 {
@@ -785,10 +824,9 @@ pub unsafe fn run() {
                     if !embedded.is_null() {
                         PostMessageW(embedded, WM_CLOSE, 0, 0);
                     }
-                    if s.source != 0 {
-                        s.source = 0;
-                        let _ = tx.send(Cmd::Source(0));
-                    }
+                    preferred = 0;
+                    s.source = 0;
+                    let _ = tx.send(Cmd::Source(0));
                     ShellExecuteW(
                         h,
                         w!("open"),
@@ -833,7 +871,11 @@ pub unsafe fn run() {
                 170..=172 => {
                     s.source = (a - 170) as u8;
                     state.load(None, &jobs, false);
-                    let _ = tx.send(Cmd::Source(s.source));
+                    let _ = tx.send(Cmd::Source(if s.source == 0 {
+                        preferred
+                    } else {
+                        s.source
+                    }));
                 }
                 216..=256 => s.size = a as i32 - 200,
                 _ => continue,
