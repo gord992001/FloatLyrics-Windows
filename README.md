@@ -41,7 +41,7 @@ cargo build --locked --release
 Start-Process .\target\release\floatlyrics.exe -ArgumentList '--smoke-test' -PassThru -Wait | Select-Object ExitCode
 ```
 
-視窗測試的正常結束碼為 0。它會建立透明視窗並切換三種背景不透明度與置頂，不連線播放器。GitHub Actions 在 main 推送和 PR 時建置。推送 v 開頭的版本標籤後會自動發行通過建置的 ZIP。
+視窗測試的正常結束碼為 0。它會建立透明視窗並切換三種背景不透明度與置頂，不連線播放器。GitHub Actions 在 main 推送和 PR 時建置。推送 v 開頭的版本標籤，或在 main 推送提交訊息恰為 Release vX.Y.Z 的版本提交後，會自動發行通過建置的 ZIP。每次建置另在 Windows 執行器量測無播放器時的閒置占用，結果記在 Actions 摘要。
 
 選用的實際資料測試需將 LRCLIB 搜尋 Coldplay 的 Yellow 所得 JSON 檔案路徑指定給環境變數 LRCLIB_FIXTURE，再執行 `cargo test response_fixture -- --ignored`。資料檔不隨程式散布。
 
